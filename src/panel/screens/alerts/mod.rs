@@ -9,6 +9,7 @@
 pub mod details;
 mod draft;
 mod editor;
+mod on_screen;
 mod place;
 mod popup;
 mod route;
@@ -29,6 +30,7 @@ use gpui::{App, AppContext as _, Context, Entity, Pixels, Task, Window};
 use gpui_kit_assets::IconName;
 
 use self::draft::{Draft, Kind, Sort, Step};
+use self::on_screen::OnScreen;
 use self::popup::Popups;
 use super::{Screen, Shared};
 use crate::alerts::docked::docked;
@@ -78,6 +80,8 @@ pub struct Alerts {
     shared: Shared,
     engine: Engine,
     popups: Entity<Popups>,
+    /// Where they are, to drag.
+    on_screen: Entity<OnScreen>,
     /// What the follower reads.
     wanted: Arc<Mutex<Wanted>>,
     /// What was last looked at to know my characters: see `Known`.
@@ -156,10 +160,12 @@ impl Screen for Alerts {
     type View = AlertsView;
 
     fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        let this = cx.weak_entity();
         let mut alerts = Alerts {
             shared: shared.clone(),
             engine: Engine::new(now()),
             popups: cx.new(|cx| Popups::new(shared, cx)),
+            on_screen: cx.new(|cx| OnScreen::new(this, shared, cx)),
             wanted: Arc::default(),
             known: None,
             page: Page::Rules,
@@ -261,6 +267,7 @@ impl Screen for Alerts {
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
+        self.on_screen.update(cx, |s, cx| s.shown(visible, cx));
         self.look(cx);
         if visible {
             self.find_gone(cx);

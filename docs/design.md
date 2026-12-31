@@ -2003,6 +2003,35 @@ works, and the line counts the rest ("4 of 6 characters need a new login."),
 their names in its tooltip. With all of them there's no line. On Characters, who
 has to log in again says so under their name.
 
+## Place of the Notifications
+
+On Screen, in Settings > Alerts, draws the monitor that Dopamisk's own
+notifications show on, to be dragged there.
+
+- **Canvas**: as Preview Layout's, for one monitor. With "EVE's Monitor" it's
+  the one that EVE is on now, and follows it, but for while they're dragged. Its
+  name and size are at the right of Snap.
+- **The notifications**: the first one in `primary`, and up to three after it,
+  each fainter, on the side where they'd come: down from a high place, up from a
+  low one, as many as there's room for. No words say so. Their fill has 60% of
+  their ink, 80% under the pointer, and all of it from the moment the mouse goes
+  down until it's let go.
+- **The previews** on that monitor are boxes in `surface-raised` with a faint
+  edge, without names or pictures. None are drawn while they're off.
+- **Dragging** is of the first one, and goes anywhere. It's kept as the nearest
+  corner and how far it is from it, so that it's as far from the same corner on
+  another monitor; in the middle from left to right, it's Top or Bottom. It
+  snaps, with the same lines and Alt, to the previews, the edges and the middle.
+  Beside it is where it is ("Top Right, 24, 80"). Place and Distance follow.
+  Escape puts it back. Dropped, one shows there for real.
+- **Bars and docks** keep their room: the edges are theirs where the desktop says
+  how much they take (Hyprland, Sway). Elsewhere (KDE Plasma) Snap's help says
+  that it doesn't.
+- **Keyboard**: they're one stop. The arrows move them by a pixel, or by 10 with
+  Shift, and Enter or Space shows one there, as Try It does. Place and Distance
+  do all that dragging does, up to what the monitor has room for. A distance set
+  for a bigger monitor stays as it is until another is typed.
+
 ## Friends and Hostiles
 
 Who's with the player and who isn't, the same wherever pilots and ships

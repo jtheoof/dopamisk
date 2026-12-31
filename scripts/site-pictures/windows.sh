@@ -1,6 +1,6 @@
 # shellcheck shell=bash disable=SC2154
 # The windows, after the clients: sourced by inside.sh.
-size "$W" 1100 620
+size "$W" 1100 760
 click 435 23 "$W"; sleep 2
 # In-Game Threat's bell: off for the picture, then on again. Off what the pointer lights up.
 click 518 329 "$W"; click 300 600 "$W"; sleep 1; shot alerts "$W"

@@ -2206,4 +2206,23 @@ mod tests {
         settings.rules[0].enabled = false;
         assert_eq!(settings.for_eve(fuel), None);
     }
+
+    #[test]
+    fn a_place_chosen_before_they_were_dragged_is_kept() {
+        let old = "[popup]\nscreen = \"DP-1\"\nspot = \"bottom-left\"\nside = 1900\nedge = 4\n\
+                   secs = 20\n";
+        let read: AlertSettings = toml::from_str(old).unwrap();
+        let popup = PopupSettings {
+            screen: Some("DP-1".into()),
+            spot: Spot::BottomLeft,
+            side: 1900,
+            edge: 4,
+            secs: 20,
+        };
+        assert_eq!(read.popup, popup);
+        assert_eq!(
+            toml::to_string(&read.popup).unwrap(),
+            old.replace("[popup]\n", "")
+        );
+    }
 }

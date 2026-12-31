@@ -16,7 +16,7 @@ use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, S
 use crate::local_scan;
 use crate::panel::eve_notifications::Lacks;
 use crate::panel::kit::{
-    column, columns, icons, section_room, set_text, unsaved_line, Button, ButtonRow, Checkbox,
+    column, columns, icons, row, section_room, set_text, unsaved_line, Button, ButtonRow, Checkbox,
     Choice, Choices, Dropdown, FormRow, GroupHeader, InputEvent, InputState, Note, Section, Slider,
     SliderEvent, SliderState, StepAction, TextInput, Tone,
 };
@@ -29,6 +29,9 @@ use crate::panel::theme::{color, size, text, tokens};
 /// How long they can stay, in seconds.
 const STAYS: [u32; 6] = [3, 5, 10, 20, 30, 60];
 
+/// The most of a distance while the monitor isn't known.
+const ANY: u32 = 9999;
+
 /// The settings that are numbers, in the order of `AlertsView::amounts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Amount {
@@ -40,7 +43,8 @@ enum Amount {
 impl Amount {
     const ALL: [Amount; 3] = [Amount::Volume, Amount::Side, Amount::Edge];
 
-    fn label(self) -> &'static str {
+    /// What a screen reader says: "Side" alone doesn't tell of what.
+    fn in_words(self) -> &'static str {
         match self {
             Amount::Volume => "Volume",
             Amount::Side => "Distance from the Side",
@@ -48,17 +52,21 @@ impl Amount {
         }
     }
 
-    fn unit(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
-            Amount::Volume => "%",
-            Amount::Side | Amount::Edge => "px",
+            Amount::Volume => "Volume",
+            Amount::Side => "Side",
+            Amount::Edge => "Edge",
         }
     }
 
-    fn max(self) -> u32 {
+    /// The most it can be: the distances, what the monitor has room for.
+    fn max(self, state: &Entity<Alerts>, cx: &App) -> u32 {
+        let most = || state.read(cx).on_screen.read(cx).most(cx);
         match self {
             Amount::Volume => 100,
-            Amount::Side | Amount::Edge => 2000,
+            Amount::Side => most().map_or(ANY, |m| m.0),
+            Amount::Edge => most().map_or(ANY, |m| m.1),
         }
     }
 
@@ -72,11 +80,12 @@ impl Amount {
 
     /// Set it, as far as it goes. A notification shows its new place.
     fn change(self, state: &Entity<Alerts>, value: u32, cx: &mut App) -> u32 {
-        let value = value.min(self.max());
+        let now = self.of(&state.read(cx).shared.config(cx).alerts);
+        let value = as_far(value, now, self.max(state, cx));
+        if value == now {
+            return now;
+        }
         state.update(cx, |s, cx| {
-            if self.of(&s.shared.config(cx).alerts) == value {
-                return;
-            }
             let set = move |a: &mut AlertSettings| match self {
                 Amount::Volume => a.volume = value as u8,
                 Amount::Side => a.popup.side = value,
@@ -91,9 +100,20 @@ impl Amount {
     }
 }
 
+/// `value`, but `most` at most. What it is `now` may be more than that, set for
+/// a bigger monitor: passing through its field leaves it.
+fn as_far(value: u32, now: u32, most: u32) -> u32 {
+    if value == now {
+        now
+    } else {
+        value.min(most)
+    }
+}
+
 struct AmountWidgets {
     amount: Amount,
-    slider: Entity<SliderState>,
+    /// The volume's: the others are dragged.
+    slider: Option<Entity<SliderState>>,
     input: Entity<InputState>,
 }
 
@@ -106,22 +126,16 @@ impl AmountWidgets {
         cx: &mut Context<AlertsView>,
     ) -> Self {
         let value = amount.of(&shared.config(cx).alerts);
-        let slider = cx.new(|_| {
-            SliderState::new()
-                .min(0.)
-                .max(amount.max() as f32)
-                .step(1.)
-                .default_value(value as f32)
+        let slider = (amount == Amount::Volume).then(|| {
+            let slider = SliderState::new().min(0.).max(100.).step(1.);
+            cx.new(|_| slider.default_value(value as f32))
         });
         let input = cx.new(|cx| InputState::new(window, cx));
-        subs.push(cx.subscribe(&slider, move |this, _, ev: &SliderEvent, cx| {
-            let v = match ev {
-                // A window opens at each new place: not all along the way.
-                SliderEvent::Change(v) if amount == Amount::Volume => v,
-                SliderEvent::Release(v) => v,
-                SliderEvent::Change(_) => return,
-            };
-            amount.change(&this.state, v.end().round().max(0.) as u32, cx);
+        subs.extend(slider.as_ref().map(|slider| {
+            cx.subscribe(slider, move |this, _, ev: &SliderEvent, cx| {
+                let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
+                amount.change(&this.state, v.end().round().max(0.) as u32, cx);
+            })
         }));
         subs.push(cx.subscribe_in(
             &input,
@@ -212,6 +226,11 @@ impl AlertsView {
             }),
             cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
             cx.observe(&state.read(cx).popups.clone(), |_, _, cx| cx.notify()),
+            cx.observe_in(
+                &state.read(cx).on_screen.clone(),
+                window,
+                |this, _, window, cx| this.sync(window, cx),
+            ),
             cx.observe(&shared.regions, |_, _, cx| cx.notify()),
             cx.observe(&shared.logins, |_, _, cx| cx.notify()),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
@@ -274,14 +293,18 @@ impl AlertsView {
             let editor = again.or_else(|| draft.map(new));
             self.left = std::mem::replace(&mut self.editor, editor);
         }
-        let alerts = self.shared.config(cx).alerts.clone();
+        let mut alerts = self.shared.config(cx).alerts.clone();
+        // They follow while it's dragged.
+        alerts.popup = self.state.read(cx).on_screen.read(cx).popup(cx).clone();
         for w in &self.amounts {
             let value = w.amount.of(&alerts);
-            w.slider.update(cx, |s, cx| {
-                if s.value().end().round() != value as f32 {
-                    s.set_value(value as f32, window, cx);
-                }
-            });
+            if let Some(slider) = &w.slider {
+                slider.update(cx, |s, cx| {
+                    if s.value().end().round() != value as f32 {
+                        s.set_value(value as f32, window, cx);
+                    }
+                });
+            }
             // Not while it's being typed in: it's read on Enter or blur.
             if !w.input.read(cx).focus_handle(cx).is_focused(window) {
                 set_text(&w.input, &value.to_string(), window, cx);
@@ -363,13 +386,12 @@ impl AlertsView {
             ))
     }
 
-    /// A number, its slider, and what it's in.
-    fn amount(&self, amount: Amount, narrow: bool, window: &Window, cx: &Context<Self>) -> FormRow {
-        let t = tokens(window, cx);
+    /// A number, to type or to step.
+    fn number(&self, amount: Amount) -> Div {
         let w = &self.amounts[amount as usize];
         let (state, input) = (self.state.clone(), w.input.clone());
         let number = TextInput::new(&w.input)
-            .accessibility_label(amount.label())
+            .accessibility_label(amount.in_words())
             .number(move |action, window, cx| {
                 let alerts = &state.read(cx).shared.config(cx).alerts;
                 let now = amount.of(alerts);
@@ -380,22 +402,48 @@ impl AlertsView {
                 let next = amount.change(&state, next, cx);
                 set_text(&input, &next.to_string(), window, cx);
             });
-        line(amount.label(), narrow)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(size::NUMBER_FIELD)
-                    .child(Slider::new(&w.slider, amount.label())),
-            )
-            .child(div().flex_none().w(size::NUMBER_FIELD).child(number))
+        div().flex_none().w(size::NUMBER_FIELD).child(number)
+    }
+
+    /// The volume, its slider, and what it's in.
+    fn volume(&self, narrow: bool, window: &Window, cx: &Context<Self>) -> FormRow {
+        let t = tokens(window, cx);
+        let slider = self.amounts[Amount::Volume as usize].slider.as_ref();
+        let slider = slider.map(|s| Slider::new(s, Amount::Volume.label()));
+        line(Amount::Volume.label(), narrow)
+            .child(div().flex_1().min_w(size::NUMBER_FIELD).children(slider))
+            .child(self.number(Amount::Volume))
             .child(
                 div()
                     .flex_none()
                     .w(size::S24)
                     .text_size(text::BODY)
                     .text_color(color(t.text_secondary))
-                    .child(amount.unit()),
+                    .child("%"),
             )
+    }
+
+    /// How far they are from the edges of the monitor.
+    fn distances(&self, centered: bool, window: &Window, cx: &Context<Self>) -> FormRow {
+        let t = tokens(window, cx);
+        let word = |says: &'static str| {
+            div()
+                .flex_none()
+                .text_size(text::DETAIL)
+                .text_color(color(t.text_secondary))
+                .child(says)
+        };
+        let of = |amount: Amount| {
+            row()
+                .gap(size::S8)
+                .child(word(amount.label()))
+                .child(self.number(amount))
+        };
+        // Both on one line, or under their label.
+        let room = size::LABEL_COLUMN + (size::NUMBER_FIELD + size::S24 * 2.) * 2. + size::S24;
+        line("Distance", section_room(window) < room)
+            .children((!centered).then(|| of(Amount::Side)))
+            .child(of(Amount::Edge).child(word("px")))
     }
 
     /// Where our own notifications are.
@@ -409,7 +457,10 @@ impl AlertsView {
             ));
         }
         let popup = &self.shared.config(cx).alerts.popup;
-        let (centered, on_eves) = (popup.spot.is_centered(), popup.screen.is_none());
+        let on_eves = popup.screen.is_none();
+        let on_screen = self.state.read(cx).on_screen.clone();
+        // Where it's dragged to, not where it was.
+        let centered = on_screen.read(cx).popup(cx).spot.is_centered();
         let state = self.state.clone();
         let trouble = self.state.read(cx).popups.read(cx).trouble.clone();
         let try_it = Button::new("sample", "Try It")
@@ -427,11 +478,9 @@ impl AlertsView {
                     Tone::Secondary,
                 ))
             })
+            .child(on_screen)
             .child(line("Place", narrow).child(filling(Dropdown::new(&self.spot))))
-            .when(!centered, |s| {
-                s.child(self.amount(Amount::Side, narrow, window, cx))
-            })
-            .child(self.amount(Amount::Edge, narrow, window, cx))
+            .child(self.distances(centered, window, cx))
             .child(line("Stays For", narrow).child(filling(Dropdown::new(&self.stays))))
     }
 
@@ -710,7 +759,7 @@ impl AlertsView {
             .child(
                 Section::new("Sound")
                     .subtitle("For alerts without a volume of their own.")
-                    .child(self.amount(Amount::Volume, narrow, window, cx)),
+                    .child(self.volume(narrow, window, cx)),
             )
             .child(self.good_news(narrow, window, cx));
         column(size::SECTION_GAP)
@@ -858,5 +907,17 @@ impl Render for AlertsView {
                     )
                     .vertical_scrollbar(&self.scroll),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_distance_for_a_bigger_monitor_is_left_alone() {
+        assert_eq!(as_far(1900, 1900, 1560), 1900);
+        assert_eq!(as_far(1901, 1900, 1560), 1560);
+        assert_eq!(as_far(300, 1900, 1560), 300);
     }
 }

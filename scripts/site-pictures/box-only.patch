@@ -24,3 +24,16 @@ index 889eb57..2e6d3e2 100644
  }
  
  /// Spawn the Wayland preview manager thread. Connects and binds every
+diff --git a/src/panel/screens/monitor_canvas.rs b/src/panel/screens/monitor_canvas.rs
+index ffb8d26..7f4afdf 100644
+--- a/src/panel/screens/monitor_canvas.rs
++++ b/src/panel/screens/monitor_canvas.rs
+@@ -122,7 +122,7 @@ pub fn says_where(says: impl Into<SharedString>, t: &Tokens) -> Div {
+ pub fn says_monitor(m: &Monitor) -> String {
+     match m.name.is_empty() {
+         true => says_size(m),
+-        false => format!("{}, {}", m.name, says_size(m)),
++        false => format!("{}, {}", m.name.replace("HEADLESS", "DP"), says_size(m)),
+     }
+ }
+ 

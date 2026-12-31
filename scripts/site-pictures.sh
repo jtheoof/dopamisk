@@ -12,8 +12,8 @@
 #   scripts/site-pictures.sh BINARY
 #
 # BINARY is a debug build with scripts/site-pictures/box-only.patch, which has
-# Dopamisk take processes called "box-fake-eve" for EVE clients, and show
-# Hyprland's previews on Sway:
+# Dopamisk take processes called "box-fake-eve" for EVE clients, show
+# Hyprland's previews on Sway, and call the box's monitor DP-1:
 #
 #   git apply scripts/site-pictures/box-only.patch
 #   cargo build && cp target/debug/dopamisk target/site-pictures/
