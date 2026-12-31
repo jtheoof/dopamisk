@@ -760,6 +760,19 @@ impl Scanner {
         }
     }
 
+    fn is_folded(&self, part: &Section, narrow: bool, cx: &App) -> bool {
+        let by_hand = self.settings(cx).folded.get(&part.key()).copied();
+        by_hand.unwrap_or(part.starts_folded(narrow))
+    }
+
+    /// The same for the scans to come.
+    fn fold(&mut self, part: String, folded: bool, cx: &mut Context<Self>) {
+        self.shared.edit(cx, move |c| {
+            c.scanner.folded.insert(part.clone(), folded);
+        });
+        cx.notify();
+    }
+
     fn set_columns(&mut self, columns: &[Column], cx: &mut Context<Self>) {
         let keys: Vec<String> = columns.iter().map(|c| c.key().to_string()).collect();
         self.shared

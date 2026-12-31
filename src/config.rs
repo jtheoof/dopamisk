@@ -1029,6 +1029,10 @@ pub struct ScannerSettings {
     pub largest_first: bool,
     /// What's shown of a d-scan: `all`, `on-grid` or `off-grid`.
     pub grid: dscan::Filter,
+    /// The parts of a d-scan that were opened or folded by hand, by
+    /// `scanner::dscan::Section::key`, and whether they're folded.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub folded: BTreeMap<String, bool>,
 }
 
 impl Default for ScannerSettings {
@@ -1043,6 +1047,7 @@ impl Default for ScannerSettings {
             sort: "standing".into(),
             largest_first: true,
             grid: dscan::Filter::All,
+            folded: BTreeMap::new(),
         }
     }
 }
@@ -2886,6 +2891,17 @@ mod tests {
         assert_eq!(old.sync, SyncSettings::default());
         assert!(old.sync.fix_tags && !old.sync.after_stop);
         assert_eq!(old.sync.backups, 10);
+    }
+
+    #[test]
+    fn folded_parts_are_kept_and_unknown_ones_do_no_harm() {
+        let old = "sort = \"kills\"\nleft_out = [\"Red Corp\"]\n";
+        let mut scanner: ScannerSettings = toml::from_str(old).unwrap();
+        assert!(scanner.folded.is_empty() && !scanner.leave_out_friends);
+        scanner.folded.insert("later-version".into(), true);
+        scanner.folded.insert("ships".into(), true);
+        let text = toml::to_string_pretty(&scanner).unwrap();
+        assert_eq!(toml::from_str::<ScannerSettings>(&text).unwrap(), scanner);
     }
 
     #[test]
