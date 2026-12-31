@@ -3,7 +3,7 @@
 //! writing to their files, off the UI thread.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -11,6 +11,7 @@ use gpui::{AppContext as _, Context, Entity, Task};
 
 use super::sync::Sync;
 use super::Shared;
+use crate::eve_login::Login;
 use crate::eve_match::running_client_pids;
 use crate::eve_settings::accounts::Accounts;
 use crate::eve_settings::layout::{Layout, DEFAULT_PROFILE};
@@ -388,18 +389,16 @@ impl Files {
         self.loads += 1;
         let task = cx.background_spawn(async move {
             let scan = Layout::discover(dir.as_deref()).map(Scan::new);
-            let Some(others) = others else {
-                return Ok(found(&scan?, &accounts?, &births));
-            };
-            // They're there without EVE's settings as well.
-            let accounts = accounts.unwrap_or_default();
-            let mut loaded = match scan {
-                Ok(scan) => found(&scan, &accounts, &births),
-                Err(_) => Loaded::default(),
-            };
-            loaded.add(&others, &accounts);
-            loaded.arrange(&births);
-            Ok(loaded)
+            match others {
+                None => Ok(found(&scan?, &accounts?, &births)),
+                // They're there without EVE's settings as well.
+                Some(others) => Ok(everyone(
+                    scan.ok(),
+                    &others,
+                    &accounts.unwrap_or_default(),
+                    &births,
+                )),
+            }
         });
         cx.spawn(async move |this, cx| {
             let loaded: Result<Loaded, String> = task.await;
@@ -416,19 +415,16 @@ impl Files {
                     }
                     Err(e) => (f.loaded, f.problem) = (None, Some(e)),
                 }
+                f.order_menus(cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// Those logged in and those in the cycle order, with their ID if it's
-    /// known.
-    fn others(&self, cx: &gpui::App) -> Vec<(Option<u64>, String)> {
-        let logins = self.shared.logins.read(cx).known.logins().iter();
-        let logins = logins.map(|l| (Some(l.id), l.name.clone()));
-        let cycled = self.shared.config(cx).characters.iter();
-        logins.chain(cycled.map(|n| (None, n.clone()))).collect()
+    fn others(&self, cx: &gpui::App) -> Vec<Other> {
+        let logins = self.shared.logins.read(cx).known.logins();
+        others(logins, &self.shared.config(cx).characters)
     }
 
     /// Ask EVE when the characters were created, of those it wasn't asked
@@ -459,8 +455,14 @@ impl Files {
         .detach();
     }
 
+    /// The menus have the characters in the same order.
+    fn order_menus(&self, cx: &mut Context<Self>) {
+        (self.shared.waypoints).update(cx, |w, cx| w.look_at_order(cx));
+    }
+
     /// Put them in order by what's known now.
     fn arrange(&mut self, cx: &mut Context<Self>) {
+        self.order_menus(cx);
         self.births = Births::shared().known();
         if let Some(loaded) = &mut self.loaded {
             loaded.arrange(&self.births);
@@ -822,6 +824,46 @@ fn named(id: u64, accounts: &Accounts) -> String {
     name.unwrap_or_else(|| format!("Account {id}"))
 }
 
+/// A character that may have no settings here, with its ID if it's known.
+pub type Other = (Option<u64>, String);
+
+/// Those logged in and those in the cycle order.
+pub fn others(logins: &[Login], cycled: &[String]) -> Vec<Other> {
+    let logins = logins.iter().map(|l| (Some(l.id), l.name.clone()));
+    logins
+        .chain(cycled.iter().map(|n| (None, n.clone())))
+        .collect()
+}
+
+/// Every character Dopamisk knows: those `scan` found and the `others`.
+fn everyone(
+    scan: Option<Scan>,
+    others: &[Other],
+    accounts: &Accounts,
+    births: &HashMap<u64, i64>,
+) -> Loaded {
+    let mut loaded = match scan {
+        Some(scan) => found(&scan, accounts, births),
+        None => Loaded::default(),
+    };
+    loaded.add(others, accounts);
+    loaded.arrange(births);
+    loaded
+}
+
+/// The names of all of them, in the order the Characters page lists them in.
+/// It reads files: call it from a worker thread.
+pub fn names_in_order(
+    dir: Option<&Path>,
+    others: &[Other],
+    accounts: &Accounts,
+    births: &HashMap<u64, i64>,
+) -> Vec<String> {
+    let scan = Layout::discover(dir).map(Scan::new).ok();
+    let loaded = everyone(scan, others, accounts, births);
+    loaded.characters.into_iter().map(|o| o.name).collect()
+}
+
 /// Whose settings `scan` found. `births` has when characters were created.
 fn found(scan: &Scan, accounts: &Accounts, births: &HashMap<u64, i64>) -> Loaded {
     // Of an account that's known, the file in the profile it plays with: none
@@ -935,6 +977,27 @@ mod tests {
         let bram = &loaded.characters[2];
         assert_eq!((bram.account, bram.has_settings()), (Some(10), false));
         assert!(loaded.characters[1].has_settings());
+    }
+
+    #[test]
+    fn menus_have_them_in_the_same_order() {
+        let mut accounts = Accounts::default();
+        for (id, name) in [
+            (10, "Ana Prime"),
+            (10, "Bram Testpilot"),
+            (20, "Cleo Prime"),
+        ] {
+            accounts.add(id);
+            accounts.assign(id, name);
+        }
+        let all = [(1, "Ana Prime"), (2, "Bram Testpilot"), (3, "Cleo Prime")];
+        let mut others: Vec<Other> = all.map(|(id, n)| (Some(id), n.to_string())).into();
+        others.push((None, "Aaa Sample".into()));
+        let births = HashMap::from([(1, 300), (2, 200), (3, 100)]);
+        let nowhere = Path::new("/nonexistent");
+        let names = names_in_order(Some(nowhere), &others, &accounts, &births);
+        let want = ["Cleo Prime", "Bram Testpilot", "Ana Prime", "Aaa Sample"];
+        assert_eq!(names, want, "also without EVE's settings");
     }
 
     #[test]

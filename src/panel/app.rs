@@ -174,7 +174,7 @@ impl Panel {
         let sources = IntelSources::start(&store, &standings, &intel, !elsewhere, cx);
         let pilots = cx.new(|_| Known::default());
         let crew = Crew::start(&store, &mining, &logins, !alone, cx);
-        let waypoints = Waypoints::new(&intel, cx);
+        let waypoints = Waypoints::new(&store, &logins, &intel, cx);
         let shared = Shared {
             tackled: Tackled::start(&store, &intel, &logins, &crew, cx),
             crew,
