@@ -843,6 +843,12 @@ pub struct MapSettings {
     pub regions: Vec<String>,
     /// How many jumps around a system Nearby shows.
     pub nearby_jumps: u32,
+    /// How it shows them: `game`, where the game's map has them, or `rows`,
+    /// a row per jump, which has a number of jumps of its own.
+    pub nearby_view: String,
+    pub nearby_rows: u32,
+    /// Whether the gates between two systems of the same row are drawn.
+    pub nearby_row_gates: bool,
     /// Whose jump range is shown: `capital`, `supercapital`, `lancer`,
     /// `black-ops`, `jump-freighter` or `rorqual`.
     pub ship: String,
@@ -957,6 +963,9 @@ impl Default for MapSettings {
             colors: "security".into(),
             regions: Vec::new(),
             nearby_jumps: 5,
+            nearby_view: "game".into(),
+            nearby_rows: 3,
+            nearby_row_gates: true,
             ship: "capital".into(),
             jump_calibration: 5,
             sites: Filter::All,
@@ -2032,6 +2041,25 @@ mod tests {
         let old = text.replace("popup_secs = 300\n", "");
         assert_ne!(old, text);
         assert_eq!(Config::parse(&old).unwrap().map, MapSettings::default());
+    }
+
+    #[test]
+    fn the_map_keeps_how_nearby_is_shown() {
+        let mut c = Config::build_default(1920, 1080);
+        assert_eq!((c.map.nearby_view.as_str(), c.map.nearby_rows), ("game", 3));
+        assert!(c.map.nearby_row_gates);
+        (c.map.nearby_view, c.map.nearby_rows) = ("rows".into(), 4);
+        c.map.nearby_row_gates = false;
+        let text = toml::to_string(&c).unwrap();
+        assert_eq!(Config::parse(&text).unwrap().map, c.map);
+        // As it was written before there were rows.
+        let old = |l: &&str| !l.starts_with("nearby_view") && !l.starts_with("nearby_row");
+        let old: Vec<&str> = text.lines().filter(old).collect();
+        let old = Config::parse(&old.join("\n")).unwrap().map;
+        assert_eq!(old, MapSettings::default());
+        // One from another version still loads.
+        let other = text.replace("\"rows\"", "\"columns\"");
+        assert_eq!(Config::parse(&other).unwrap().map.nearby_view, "columns");
     }
 
     #[test]

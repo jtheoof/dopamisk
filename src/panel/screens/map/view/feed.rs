@@ -172,6 +172,20 @@ pub fn opens((x, y): XY, (w, h): XY, wide: f32, floor: f32) -> Opens {
 /// Where something was drawn last, from the map's corner.
 pub type Drawn = Rc<Cell<Option<Area>>>;
 
+/// Where the legend was drawn last. It's measured also while the map leaves
+/// it no room, as another one may; nothing keeps off it then.
+#[derive(Clone, Default)]
+pub struct LegendAt {
+    pub measured: Drawn,
+    pub no_room: Rc<Cell<bool>>,
+}
+
+impl LegendAt {
+    pub fn get(&self) -> Option<Area> {
+        self.measured.get().filter(|_| !self.no_room.get())
+    }
+}
+
 /// A press on it, while the button is held.
 struct Press {
     /// Where the pointer went down, in the window.
@@ -190,7 +204,7 @@ pub struct FeedButton {
     menu: Entity<ContextMenu>,
     focus: FocusHandle,
     /// What it keeps off when it's dropped.
-    legend_at: Drawn,
+    legend_at: LegendAt,
     buttons_at: Drawn,
 }
 
@@ -198,7 +212,7 @@ impl FeedButton {
     pub fn new(
         state: Entity<Map>,
         view: WeakEntity<MapView>,
-        (legend_at, buttons_at): (Drawn, Drawn),
+        (legend_at, buttons_at): (LegendAt, Drawn),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {

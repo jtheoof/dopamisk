@@ -6,7 +6,8 @@
 //! Focus Current Location has it). One well inside stays where it is, and
 //! the map doesn't move for a while after the player moved it or picked a
 //! system from elsewhere, nor while they hold it, are on a card or have a
-//! system's menu open.
+//! system's menu open. In Nearby's rows they're at the top, always at the
+//! same place: once zoomed in, that's brought back into view after a jump.
 
 use std::time::{Duration, Instant};
 
@@ -37,7 +38,9 @@ const LEAST_EDGE: (f32, f32) = (90.0, 50.0);
 #[derive(Default)]
 pub struct Keep {
     /// The system to keep in view when the map is next drawn.
-    pub wanted: Option<usize>,
+    wanted: Option<usize>,
+    /// The player asked for it: it doesn't wait.
+    asked: bool,
     /// When the player last moved the map.
     touched: Option<Instant>,
     glide: Option<Glide>,
@@ -52,6 +55,29 @@ impl Keep {
     pub fn touch(&mut self) {
         self.touched = Some(Instant::now());
         self.glide = None;
+    }
+
+    /// The map is held, or something on it is read: nothing moves under
+    /// that but what the player asked for.
+    fn hold(&mut self) {
+        self.touched = Some(Instant::now());
+        self.glide = self.glide.filter(|glide| glide.asked);
+    }
+
+    /// Have a system in view when the map is next drawn.
+    pub fn go_to(&mut self, system: usize, asked: bool) {
+        (self.wanted, self.asked) = (Some(system), asked);
+    }
+
+    /// The map stays where it is after all.
+    pub fn drop_wanted(&mut self) {
+        (self.wanted, self.asked) = (None, false);
+    }
+
+    /// Where the map is gliding to.
+    pub fn goes_to(&self, kind: Kind) -> Option<Camera> {
+        let glide = self.glide.filter(|glide| glide.kind == kind);
+        glide.map(|glide| glide.to)
     }
 
     /// The map was moved elsewhere for another reason.
@@ -77,6 +103,8 @@ struct Glide {
     from: Camera,
     to: Camera,
     start: Instant,
+    /// By the player.
+    asked: bool,
 }
 
 impl Glide {
@@ -97,10 +125,17 @@ impl Glide {
 }
 
 /// Where the map should look for what's drawn at `at` to be well inside
-/// `free`, at `middle`; `None` if it is already.
-pub fn bring_in(camera: Camera, at: XY, ((x0, y0), (x1, y1)): Area, middle: XY) -> Option<Camera> {
+/// `free`, at `middle`; `None` if it is already: at least `share` of its size
+/// from its edges.
+pub fn bring_in(
+    camera: Camera,
+    at: XY,
+    ((x0, y0), (x1, y1)): Area,
+    middle: XY,
+    share: f32,
+) -> Option<Camera> {
     let (w, h) = (x1 - x0, y1 - y0);
-    let edge = |size: f32, least: f32| (size * EDGE).max(least).min(size / 2.0);
+    let edge = |size: f32, least: f32| (size * share).max(least).min(size / 2.0);
     let (ex, ey) = (edge(w, LEAST_EDGE.0), edge(h, LEAST_EDGE.1));
     let inside = (x0 + ex..=x1 - ex).contains(&at.0) && (y0 + ey..=y1 - ey).contains(&at.1);
     if inside {
@@ -233,21 +268,23 @@ impl MapView {
             // They're all in view.
             lens.keep.wanted = None;
         }
-        let other = lens.keep.drawn.replace(kind) != Some(kind);
+        // Rows slide to their places: that's no other map.
+        let other = lens.keep.drawn.replace(kind) != Some(kind) && map.slide.is_none();
         // Until they let go, and from then.
         let was = std::mem::replace(&mut lens.keep.held, held);
         if held || was {
-            lens.keep.touch();
+            lens.keep.hold();
         }
         let (w, h) = lens.size;
         let Some(system) = lens.keep.wanted.filter(|_| w > 0.0) else {
             return;
         };
-        let Some(node) = map.chart.node(system) else {
+        let Some(on_chart) = map.chart.node(system).and(map.goes_to(system)) else {
             lens.keep.wanted = None;
             return;
         };
-        if let Some(wait) = lens.keep.wait(now) {
+        let asked = std::mem::take(&mut lens.keep.asked);
+        if let Some(wait) = lens.keep.wait(now).filter(|_| !asked) {
             drop(lens);
             // Then again.
             self.following = Some(cx.spawn(async move |view, cx| {
@@ -257,16 +294,19 @@ impl MapView {
             return;
         }
         lens.keep.wanted = None;
-        lens.go(&map.chart);
+        lens.go(&map.chart, map.rows.as_deref());
         let camera = lens.camera(&map.chart);
-        let at = camera.to_screen(map.chart.nodes[node].at, w, h);
+        let at = camera.to_screen(on_chart, w, h);
         let free = match beside {
             Some((wide, true)) => ((wide, 0.0), (w, h)),
             Some((wide, false)) => ((0.0, 0.0), (w - wide, h)),
             None => ((0.0, 0.0), (w, h)),
         };
         let middle = (w / 2.0 - aside.0, h / 2.0 - aside.1);
-        let Some(to) = bring_in(camera, at, free, middle) else {
+        // The first row is as near to the edge as it fits.
+        let share = if map.rows.is_some() { 0.0 } else { EDGE };
+        let to = bring_in(camera, at, free, middle, share).map(|to| to.held(&map.chart));
+        let Some(to) = to.filter(|to| *to != camera) else {
             return;
         };
         if other || still {
@@ -280,6 +320,7 @@ impl MapView {
             from,
             to,
             start: now,
+            asked,
         });
         lens.cameras.insert(kind, from);
         drop(lens);
@@ -343,9 +384,9 @@ mod tests {
 
     #[test]
     fn one_well_inside_leaves_the_map_alone() {
-        assert!(bring_in(camera(), (500.0, 400.0), MAP, MIDDLE).is_none());
-        assert!(bring_in(camera(), (200.0, 150.0), MAP, MIDDLE).is_none());
-        assert!(bring_in(camera(), (840.0, 660.0), MAP, MIDDLE).is_none());
+        assert!(bring_in(camera(), (500.0, 400.0), MAP, MIDDLE, EDGE).is_none());
+        assert!(bring_in(camera(), (200.0, 150.0), MAP, MIDDLE, EDGE).is_none());
+        assert!(bring_in(camera(), (840.0, 660.0), MAP, MIDDLE, EDGE).is_none());
     }
 
     #[test]
@@ -356,7 +397,7 @@ mod tests {
             (-300.0, 400.0),
             (1400.0, 900.0),
         ] {
-            let to = bring_in(camera(), at, MAP, MIDDLE).expect("moves");
+            let to = bring_in(camera(), at, MAP, MIDDLE, EDGE).expect("moves");
             assert_eq!(to.scale, camera().scale, "no zoom");
             let there = to.to_screen(camera().to_chart(at, 1000.0, 800.0), 1000.0, 800.0);
             assert!((there.0 - 500.0).abs() < 0.01 && (there.1 - 400.0).abs() < 0.01);
@@ -367,8 +408,8 @@ mod tests {
     fn the_list_takes_its_side() {
         // The list on the left: what's left of the map starts at 400.
         let free = ((400.0, 0.0), (1000.0, 800.0));
-        assert!(bring_in(camera(), (500.0, 400.0), MAP, MIDDLE).is_none());
-        let to = bring_in(camera(), (450.0, 400.0), free, (700.0, 400.0))
+        assert!(bring_in(camera(), (500.0, 400.0), MAP, MIDDLE, EDGE).is_none());
+        let to = bring_in(camera(), (450.0, 400.0), free, (700.0, 400.0), EDGE)
             .expect("too close to the list");
         let there = to.to_screen(
             camera().to_chart((450.0, 400.0), 1000.0, 800.0),
@@ -389,6 +430,7 @@ mod tests {
                 ..camera()
             },
             start,
+            asked: false,
         };
         let (half, done) = glide.at(start + GLIDE / 2);
         assert!(!done && half.centre.0 > 50.0, "more than half way");
@@ -404,5 +446,37 @@ mod tests {
         keep.touch();
         assert!(keep.wait(Instant::now()).is_some());
         assert!(keep.wait(Instant::now() + HANDS_OFF).is_none());
+    }
+
+    #[test]
+    fn only_a_glide_asked_for_goes_on_under_a_card() {
+        for asked in [false, true] {
+            let glide = Glide {
+                kind: Kind::NewEden,
+                from: camera(),
+                to: camera(),
+                start: Instant::now(),
+                asked,
+            };
+            let mut keep = Keep {
+                glide: Some(glide),
+                ..Keep::default()
+            };
+            keep.hold();
+            assert_eq!(keep.goes_to(Kind::NewEden).is_some(), asked);
+            assert!(keep.goes_to(Kind::Region(1)).is_none());
+            keep.touch();
+            assert!(keep.goes_to(Kind::NewEden).is_none(), "it's dragged");
+        }
+    }
+
+    #[test]
+    fn the_first_row_is_near_enough_to_the_edge() {
+        // As far down as it is before the map is zoomed.
+        let at = (500.0, 56.0);
+        assert!(bring_in(camera(), at, MAP, MIDDLE, EDGE).is_some());
+        assert!(bring_in(camera(), at, MAP, MIDDLE, 0.0).is_none());
+        let above = bring_in(camera(), (500.0, -56.0), MAP, MIDDLE, 0.0);
+        assert!(above.is_some());
     }
 }

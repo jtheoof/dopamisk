@@ -16,6 +16,12 @@ pub enum Kind {
         centre: usize,
         jumps: u32,
     },
+    /// The same systems, a row per jump (see [`super::rows`]). It's laid out
+    /// for the window, in its pixels: at a scale of 1 it fits.
+    Rows {
+        centre: usize,
+        jumps: u32,
+    },
 }
 
 /// A system on the chart.
@@ -84,11 +90,13 @@ impl Chart {
         match kind {
             Kind::NewEden => Self::new_eden(data),
             Kind::Region(region) => Self::region(data, region),
-            Kind::Nearby { centre, jumps } => Self::nearby(data, centre, jumps),
+            Kind::Nearby { centre, jumps } | Kind::Rows { centre, jumps } => {
+                Self::nearby(data, centre, jumps)
+            }
         }
     }
 
-    fn build(data: &Universe, kind: Kind, nodes: Vec<Node>, spacing: f32) -> Self {
+    pub(super) fn build(data: &Universe, kind: Kind, nodes: Vec<Node>, spacing: f32) -> Self {
         let node_of: HashMap<usize, usize> = nodes
             .iter()
             .enumerate()
@@ -384,6 +392,13 @@ impl Camera {
     /// The whole chart in a `w` × `h` pixel view.
     pub fn fit(chart: &Chart, w: f32, h: f32) -> Self {
         let (x0, y0, x1, y1) = chart.bounds;
+        if let Kind::Rows { .. } = chart.kind {
+            // Its places are the window's.
+            return Self {
+                centre: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+                scale: 1.0,
+            };
+        }
         let margin = if chart.stubs.is_empty() {
             FIT_MARGIN
         } else {
@@ -398,12 +413,14 @@ impl Camera {
         }
     }
 
-    /// Close enough to `at` to read the names around it.
+    /// Close enough to `at` to read the names around it. Those of rows can
+    /// always be read.
     pub fn close_to(self, at: (f32, f32), chart: &Chart) -> Self {
-        Self {
-            centre: at,
-            scale: self.scale.max(FIT_GAP / chart.spacing),
-        }
+        let scale = match chart.kind {
+            Kind::Rows { .. } => self.scale,
+            _ => self.scale.max(FIT_GAP / chart.spacing),
+        };
+        Self { centre: at, scale }
     }
 
     /// What was in the middle goes so many pixels left and up of it.
@@ -435,6 +452,25 @@ impl Camera {
         self.scale * chart.spacing
     }
 
+    /// Rows fill the window, whatever it's zoomed to: no further out than
+    /// where they fit, and nothing past their edges. Others stay as they are.
+    pub fn held(self, chart: &Chart) -> Self {
+        if !matches!(chart.kind, Kind::Rows { .. }) {
+            return self;
+        }
+        let (x0, y0, x1, y1) = chart.bounds;
+        let scale = self.scale.clamp(1.0, (MAX_GAP / chart.spacing).max(1.0));
+        let hold = |at: f32, from: f32, to: f32| {
+            let half = (to - from) / 2.0;
+            let free = half - half / scale;
+            at.clamp(from + half - free, from + half + free)
+        };
+        Self {
+            centre: (hold(self.centre.0, x0, x1), hold(self.centre.1, y0, y1)),
+            scale,
+        }
+    }
+
     /// Move the map by a drag of `dx`, `dy` pixels, never off the chart.
     pub fn pan(self, dx: f32, dy: f32, chart: &Chart) -> Self {
         let (x0, y0, x1, y1) = chart.bounds;
@@ -444,10 +480,12 @@ impl Camera {
             centre: (x, y),
             ..self
         }
+        .held(chart)
     }
 
     /// Zoom by `factor`, keeping what's under pixel `at` in place: out to
-    /// half of `fitted`, in until neighbours are far apart.
+    /// half of `fitted`, or to where rows fit, in until neighbours are far
+    /// apart.
     pub fn zoom_at(
         self,
         factor: f32,
@@ -457,12 +495,17 @@ impl Camera {
         chart: &Chart,
     ) -> Self {
         let most = (MAX_GAP / chart.spacing).max(fitted);
-        let scale = (self.scale * factor).clamp(fitted * 0.5, most);
+        let least = match chart.kind {
+            Kind::Rows { .. } => fitted,
+            _ => fitted * 0.5,
+        };
+        let scale = (self.scale * factor).clamp(least, most);
         let (mx, my) = self.to_chart(at, w, h);
         Self {
             centre: (mx - (at.0 - w / 2.0) / scale, my - (at.1 - h / 2.0) / scale),
             scale,
         }
+        .held(chart)
     }
 }
 

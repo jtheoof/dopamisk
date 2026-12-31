@@ -27,6 +27,7 @@ use crate::map::intel::{Age, Intel, Layer};
 use crate::map::mining::{self, Icons};
 use crate::map::popup::{contains, leader};
 pub use crate::map::popup::{Area, XY};
+use crate::map::rows::{Rows, Seen};
 use crate::map::watch::{Eye, Eyes};
 use crate::panel::kit::assets;
 use crate::panel::screens::intel_card;
@@ -100,6 +101,18 @@ const LINE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 const LINE_WIDTH: f32 = 1.5;
 /// An Ansiblex's line, from afar too.
 const BRIDGE_WIDTH: f32 = 2.0;
+/// The way to a system, wide enough to stand apart from a gate of the same
+/// colour, and how much is left of the other gates then.
+const WAY_WIDTH: f32 = 3.0;
+const OFF_WAY: f32 = 0.6;
+/// How strong the line between two rows is, and how far from the map's edge
+/// their numbers are.
+const BAND: f32 = 0.14;
+const NUMBER_IN: f32 = 14.0;
+/// All that a number takes from there.
+pub(super) const NUMBER: f32 = NUMBER_IN + 14.0;
+/// How long the pieces of a bent gate are.
+const BENT_PIECE: f32 = 9.0;
 /// Each straight piece of it is about so long, in pixels.
 const BRIDGE_PIECE: f32 = 10.0;
 /// The same, there at one end and gone at the other: over a line of one
@@ -190,6 +203,14 @@ pub struct Scene {
     pub ores: HashMap<u32, Arc<RenderImage>>,
     /// The Ansiblexes, if they're wanted.
     pub bridges: Rc<Lines>,
+    /// Nearby's rows, if that's what's shown; how much there is to see of
+    /// their systems that come or go; and the gates on the way to systems,
+    /// from their nearer end, with their colour.
+    pub rows: Option<Rc<Rows>>,
+    /// Their numbers: how far down each is, and between which sides.
+    pub numbers: Vec<(f32, XY)>,
+    pub seen: Rc<Seen>,
+    pub ways: HashMap<(usize, usize), Rgb>,
     /// Each character and their system.
     pub positions: Rc<Vec<(String, usize)>>,
     /// Nodes of the chart.
@@ -468,6 +489,8 @@ struct Label {
     aside: f32,
     /// Only what stands by it, without its system's name.
     lone: bool,
+    /// Under its system if it can.
+    under: bool,
     /// The longer one is there instead: it only keeps its place.
     behind: bool,
 }
@@ -663,6 +686,7 @@ impl Label {
             always: false,
             aside: 0.0,
             lone: false,
+            under: false,
             behind: false,
         };
         label.measure();
@@ -905,8 +929,12 @@ impl Label {
         let spots = self.spots((x, y), r);
         // How many dots it would be over, and where.
         let mut best: Option<(usize, usize)> = None;
-        for (spot, at) in spots.into_iter().enumerate() {
-            self.at = at;
+        let order = match self.under {
+            true => UNDER_FIRST,
+            false => std::array::from_fn(|spot| spot),
+        };
+        for spot in order {
+            self.at = spots[spot];
             if !taken.is_free(self.area()) {
                 continue;
             }
@@ -934,7 +962,7 @@ impl Label {
             let ((x, y), (w, h)) = (spots[spot], self.size);
             beside.is_free(((x, y), (x + w, y + h)))
         };
-        self.spot = (0..spots.len()).find(seen).unwrap_or(0);
+        self.spot = order.into_iter().find(seen).unwrap_or(order[0]);
         self.at = spots[self.spot];
         if self.always {
             taken.add(self.area());
@@ -1066,6 +1094,9 @@ pub(super) fn icon(
     let unit = TransformationMatrix::unit();
     let _ = window.paint_svg(at, path.into(), Some(svg), unit, color(ink), cx);
 }
+
+/// The order of a label's spots for one that's under its system.
+const UNDER_FIRST: [usize; 8] = [4, 0, 2, 1, 3, 5, 6, 7];
 
 fn line_height() -> f32 {
     f32::from(text::DETAIL) * LEADING
@@ -1207,6 +1238,29 @@ pub(super) fn dashed(
         let ink = inks.0.mix(inks.1, (from + to) / 2.0 / len);
         line(Stroke::Solid, at(from), at(to), ink, window, cx);
         from += on + off;
+    }
+}
+
+/// A gate that goes `bend` pixels over what's between its ends, `dashes` or
+/// not.
+fn bent(a: XY, b: XY, bend: f32, dashes: bool, inks: Inks, window: &mut Window, cx: &App) {
+    let (middle, over) = ((a.0 + b.0) / 2.0, a.1.min(b.1) - bend * 2.0);
+    let at = |i: f32| {
+        let (p, q, r) = ((1.0 - i) * (1.0 - i), 2.0 * i * (1.0 - i), i * i);
+        let y = p * a.1 + q * over + r * b.1;
+        (p * a.0 + q * middle + r * b.0, y)
+    };
+    let pieces = (length(a, b) / BENT_PIECE).ceil().clamp(4.0, 128.0);
+    let part = if dashes {
+        DASH.0 / (DASH.0 + DASH.1)
+    } else {
+        1.0
+    };
+    for i in 0..pieces as usize {
+        let i = i as f32;
+        let ink = inks.0.mix(inks.1, (i + 0.5) / pieces);
+        let (from, to) = (at(i / pieces), at((i + part) / pieces));
+        line(Stroke::Solid, from, to, ink, window, cx);
     }
 }
 
@@ -1414,7 +1468,7 @@ impl Scene {
         let mut lens = lens.borrow_mut();
         lens.origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
         lens.size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        lens.go(&self.chart);
+        lens.go(&self.chart, self.rows.as_deref());
         lens.camera(&self.chart)
     }
 
@@ -1445,6 +1499,62 @@ impl Scene {
     /// a dimmer one says something else.
     fn speaks(&self, system: usize) -> bool {
         self.notes_afar && self.painted.systems[system].is_some()
+    }
+
+    /// How much there is to see of a system.
+    fn seen_of(&self, system: usize) -> f32 {
+        self.seen.get(&system).copied().unwrap_or(1.0)
+    }
+
+    /// Whether a system is on the way to one, or it's one there's a way to.
+    fn is_on_way(&self, system: usize) -> bool {
+        (self.ways.keys()).any(|&(from, to)| from == system || to == system)
+    }
+
+    /// The lines between Nearby's rows: `place` says where a place is.
+    fn paint_bands(&self, place: impl Fn(XY) -> XY, map: Bounds<Pixels>, window: &mut Window) {
+        let Some(rows) = self.rows.as_ref() else {
+            return;
+        };
+        let t = &self.tokens;
+        let ink = color(t.map_background.mix(t.text_strong, BAND));
+        for middle in rows.middles() {
+            let y = px(place((0.0, middle + rows.high / 2.0)).1.round());
+            let line =
+                Bounds::from_corners(point(map.left(), y), point(map.right(), y + size::LINE));
+            window.paint_quad(fill(line, ink));
+        }
+    }
+
+    /// The number of each of Nearby's rows at both its ends, over what's there.
+    fn paint_numbers(
+        &self,
+        (left, top): XY,
+        shaped: &mut Shaped,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let t = &self.tokens;
+        let ground = color(t.map_background).opacity(PLATE);
+        let high = f32::from(text::HEADER) * LEADING;
+        for (n, &(middle, (from, to))) in self.numbers.iter().enumerate() {
+            let number = n.to_string().into();
+            let number = shaped.shape(number, text::HEADER, t.text_secondary, window);
+            let wide = f32::from(number.width);
+            for x in [from + NUMBER_IN, to - NUMBER_IN - wide] {
+                let at = pt((left + x, top + middle - high / 2.0));
+                let under = Bounds::new(at, gpui::size(number.width, px(high)));
+                window.paint_quad(fill(under, ground));
+                let _ = number.paint(at, px(high), TextAlign::Left, None, window, cx);
+            }
+        }
+    }
+
+    /// How far a gate along one of Nearby's rows bends over it, on screen.
+    fn bend(&self, gate: &Gate, scale: f32) -> f32 {
+        let (a, b) = (self.chart.nodes[gate.a], self.chart.nodes[gate.b]);
+        let bend = |rows: &Rc<Rows>| rows.bend((a.system, b.system), (a.at, b.at));
+        self.rows.as_ref().map_or(0.0, bend) * scale
     }
 
     /// How much of its systems' colours a gate has.
@@ -1511,20 +1621,36 @@ impl Scene {
 
         // What blends gates into the colour of their other end, over them.
         let mut blends: Vec<(XY, XY, Rgb)> = Vec::new();
+        let mut ways: Vec<(XY, XY, Rgb)> = Vec::new();
+        self.paint_bands(place, bounds, window);
         window.paint_layer(|window| {
             // Where names are, gates leave the systems some air.
             let air = if gap >= CLOSE { r + GATE_GAP } else { 0.0 };
             for g in &chart.gates {
                 let (a, b) = (places[g.a], places[g.b]);
-                if !touches(a, b, &bounds) {
+                let bend = self.bend(g, camera.scale);
+                let over = |at: XY| (at.0, at.1 - bend);
+                if !touches(a, b, &bounds) && !touches(over(a), over(b), &bounds) {
                     continue;
                 }
                 let (a, b) = shorten(a, b, air);
                 let far = g.crosses == Crosses::Region && chart.kind == Kind::NewEden;
                 let out = g.crosses != Crosses::Nothing;
-                let strength = self.gate_strength(g, chart.kind);
                 let system = |node: usize| chart.nodes[node].system;
-                let inks = self.gate_inks(system(g.a), system(g.b), strength);
+                let (from, to) = (system(g.a), system(g.b));
+                let way = self.ways.get(&(from, to));
+                if let Some(ink) = way.or_else(|| self.ways.get(&(to, from))) {
+                    ways.push((a, b, *ink));
+                    continue;
+                }
+                let strength = self.gate_strength(g, chart.kind)
+                    * if self.ways.is_empty() { 1.0 } else { OFF_WAY }
+                    * self.seen_of(from).min(self.seen_of(to));
+                let inks = self.gate_inks(from, to, strength);
+                if bend > 0.0 {
+                    bent(a, b, bend, out, inks, window, cx);
+                    continue;
+                }
                 // Dashes are many sprites: only where they can be told.
                 if out && !far && gap >= CLOSE {
                     dashed(a, b, DASH, inks, window, cx);
@@ -1546,6 +1672,11 @@ impl Scene {
         window.paint_layer(|window| {
             for &(a, b, ink) in &blends {
                 line(Stroke::Fade, a, b, ink, window, cx);
+            }
+        });
+        window.paint_layer(|window| {
+            for &(a, b, ink) in &ways {
+                line_of(WAY_WIDTH, Stroke::Solid, a, b, ink, window, cx);
             }
         });
         // Over the gates, under the systems and the names.
@@ -1673,7 +1804,10 @@ impl Scene {
                 disc(*at, glow_radius(r), ink, window);
             }
             for &n in &seen {
-                self.dot(chart.nodes[n].system, places[n], r).paint(window);
+                let system = chart.nodes[n].system;
+                let mut dot = self.dot(system, places[n], r);
+                dot.fade(self.seen_of(system));
+                dot.paint(window);
             }
             for &(_, end, system) in &stubs {
                 self.dot(system, end, r * 0.7).paint(window);
@@ -1726,6 +1860,9 @@ impl Scene {
             for plate in &plates {
                 plate.paint_signs(t, window, cx);
             }
+        });
+        window.paint_layer(|window| {
+            self.paint_numbers(origin, shaped, window, cx);
         });
         let ring = self.ring(&places, gap);
         let marks = self.marks(&places, origin, gap);
@@ -1922,7 +2059,11 @@ impl Scene {
             false => intel,
         };
         let new = said.is_some_and(|i| i.age(self.now) == Age::New);
-        let (name, security) = self.name(system, shaped, window);
+        let (mut name, security) = self.name(system, shaped, window);
+        if self.is_on_way(system) {
+            let said = self.data.systems[system].name.clone().into();
+            name = shaped.shape(said, text::DETAIL, t.text_strong, window);
+        }
         let mut lines = vec![vec![name, security]];
         let mut least = 1;
         let mut say_all = |said: Vec<(SharedString, Rgb)>, shaped: &mut Shaped| {
@@ -2040,7 +2181,10 @@ impl Scene {
             label.wants.clear();
         }
         label.system = Some(system);
-        label.always = always;
+        // Nobody can call out a system without its name.
+        label.always = always || self.is_on_way(system);
+        label.under =
+            (self.rows.as_ref()).is_some_and(|rows| rows.is_narrow(gap / self.chart.spacing));
         label.aside = self.room_for_ships(system, gap);
         label.least = least;
         label.together = together;
@@ -2070,6 +2214,10 @@ impl Scene {
         let mut pointed = None;
         for &n in seen {
             let system = self.chart.nodes[n].system;
+            // Its name comes once it's there.
+            if self.seen_of(system) < 1.0 {
+                continue;
+            }
             // The popup says it. Of one that's under a popup, a name beside
             // that would belong to nothing.
             let (x, y) = (places[n].0 - self.origin.0, places[n].1 - self.origin.1);

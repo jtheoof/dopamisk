@@ -50,14 +50,15 @@ use crate::intel::state::{with_own, with_sights, Known, Said};
 use crate::intel::watched::Sights;
 use crate::intel::wormholes::Wormhole;
 use crate::map::about::About;
-use crate::map::bridges::Lines;
+use crate::map::bridges::{Line, Lines};
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Hollow, Inputs, Mode, Painted};
 use crate::map::intel::{self, Layer};
 use crate::map::jump_range::{self, Ship};
 use crate::map::mining::Sites;
-use crate::map::popup::{contains, left};
+use crate::map::popup::{contains, left, Area};
 use crate::map::regions::{Flight, Regions};
+use crate::map::rows::{Asked, Rows, Seen, Slide, Space, View, MOST_ROWS};
 use crate::map::status::{Status, Timer};
 use crate::map::watch::{eyes, sees_hostiles, Eye, Eyes};
 use crate::mining::price::Priced;
@@ -146,10 +147,20 @@ struct At {
     picked: Option<usize>,
     /// As it was when one left: another of these is no other place.
     follow: bool,
-    camera: Option<Camera>,
+    /// Where the map looked, and at which chart.
+    camera: Option<(Kind, Camera)>,
 }
 
 impl At {
+    /// Whether Nearby still has the chart it had here, seen on `tab` with
+    /// `kind`; `home`: where whoever is followed is.
+    fn is_still_shown(&self, tab: Tab, kind: Kind, home: Option<usize>) -> bool {
+        let (Kind::Nearby { centre, .. } | Kind::Rows { centre, .. }) = kind else {
+            return false;
+        };
+        self.tab == tab && Some(centre) == self.around.or(home)
+    }
+
     /// Whether what Nearby is about may be another here than on `tab`, with
     /// the system `chosen` there. Only Nearby says which one it is.
     fn is_about_another(&self, tab: Tab, chosen: Option<usize>) -> bool {
@@ -190,7 +201,16 @@ pub struct Lens {
 impl Lens {
     fn camera(&self, chart: &Chart) -> Camera {
         let fit = || Camera::fit(chart, self.size.0, self.size.1);
-        self.cameras.get(&chart.kind).copied().unwrap_or_else(fit)
+        let camera = self.cameras.get(&chart.kind).copied();
+        camera.unwrap_or_else(fit).held(chart)
+    }
+
+    /// The same once Nearby's rows are where they glide to: cards have their
+    /// places by that, and go along.
+    fn settled(&self, chart: &Chart) -> Camera {
+        let glides = matches!(chart.kind, Kind::Rows { .. });
+        let to = self.keep.goes_to(chart.kind).filter(|_| glides);
+        to.map_or_else(|| self.camera(chart), |to| to.held(chart))
     }
 
     /// Move there from `chart`, the one shown until now; if it's back on the
@@ -209,17 +229,44 @@ impl Lens {
     }
 
     /// Bring the system asked for to the middle, once it's known how big
-    /// the window is.
-    fn go(&mut self, chart: &Chart) {
+    /// the window is: in `rows`, where it slides to.
+    fn go(&mut self, chart: &Chart, rows: Option<&Rows>) {
         if self.size.0 <= 0.0 {
             return;
         }
-        let there = |(system, aside)| Some((chart.node(system)?, aside));
-        if let Some((node, aside)) = self.look.take().and_then(there) {
+        let there = |(system, aside)| {
+            let at = chart.nodes[chart.node(system)?].at;
+            Some((rows.and_then(|r| r.place_of(system)).unwrap_or(at), aside))
+        };
+        if let Some((at, aside)) = self.look.take().and_then(there) {
             self.keep.stop();
-            let close = self.camera(chart).close_to(chart.nodes[node].at, chart);
+            let close = self.camera(chart).close_to(at, chart);
             self.cameras.insert(chart.kind, close.aside(aside));
         }
+    }
+
+    /// Back at a chart as it was left: another one, such as the rows of a
+    /// place that's as in the game now, fits the window.
+    fn back_to(&mut self, chart: Kind, left: Option<(Kind, Camera)>) {
+        match left.filter(|(kind, _)| *kind == chart) {
+            Some((_, camera)) => self.cameras.insert(chart, camera),
+            None => self.cameras.remove(&chart),
+        };
+    }
+}
+
+/// The system the rows are about now, if they were about another one and are
+/// as many: then they're as close as they were.
+fn zoom_stays(before: Kind, now: Kind) -> Option<usize> {
+    match (before, now) {
+        (
+            Kind::Rows { jumps, .. },
+            Kind::Rows {
+                centre,
+                jumps: many,
+            },
+        ) => (jumps == many).then_some(centre),
+        _ => None,
     }
 }
 
@@ -255,11 +302,19 @@ pub struct Map {
     /// Whether that was ever known: until then the map is starting.
     located: bool,
     chart: Rc<Chart>,
-    /// Where the last chart of Nearby was moved to, if it was.
-    nearby: Option<Camera>,
+    /// The last chart of Nearby, and where it was moved to, if it was.
+    nearby: Option<(Kind, Camera)>,
+    /// Nearby's systems a row per jump, while that's what's shown, the room
+    /// they have, and their way there from where they were.
+    rows: Option<Rc<Rows>>,
+    space: Space,
+    slide: Option<Slide>,
+    seen: Rc<Seen>,
+    /// Where my characters are.
+    mine: Vec<usize>,
     /// The lines of the Ansiblexes, and which chart they're on.
     bridges: Rc<Lines>,
-    bridges_on: Option<Kind>,
+    bridges_on: Option<Rc<Chart>>,
     /// Kept: it takes longest to make.
     new_eden: Rc<Chart>,
     reach: Rc<Reach>,
@@ -409,6 +464,11 @@ impl Screen for Map {
             located: false,
             chart: new_eden.clone(),
             nearby: None,
+            rows: None,
+            space: Space::default(),
+            slide: None,
+            seen: Rc::default(),
+            mine: Vec::new(),
             bridges: Rc::default(),
             bridges_on: None,
             new_eden,
@@ -471,18 +531,22 @@ impl Screen for Map {
         Place::new(at).led(self.led)
     }
 
-    fn left(&self, last: &Place, cx: &gpui::App) -> Place {
+    fn left(&self, last: &Place, _: &gpui::App) -> Place {
         let Some(at) = last.get::<At>() else {
             return last.clone();
         };
-        let gone = at.tab == Tab::Nearby && self.place(cx).get::<At>() != Some(at);
+        let kind = match at.tab {
+            Tab::Nearby => self.chart.kind,
+            tab => self.kind(tab),
+        };
+        let gone = at.tab == Tab::Nearby && !at.is_still_shown(self.tab, kind, self.home);
         let camera = match gone {
             true => self.nearby,
             // It has none: that's New Eden's.
             false if at.tab == Tab::Regions => None,
             false => {
                 let lens = self.lens.borrow();
-                lens.cameras.get(&self.kind(at.tab)).copied()
+                lens.cameras.get(&kind).map(|camera| (kind, *camera))
             }
         };
         let at = At { camera, ..*at };
@@ -515,12 +579,11 @@ impl Screen for Map {
         self.work_out();
         let mut lens = self.lens.borrow_mut();
         (lens.look, lens.settle) = (None, Some(false));
-        match at.camera {
-            _ if at.tab == Tab::Regions => None,
-            Some(camera) => lens.cameras.insert(self.chart.kind, camera),
-            // It fitted the window.
-            None => lens.cameras.remove(&self.chart.kind),
-        };
+        lens.back_to(self.chart.kind, at.camera);
+        if self.rows.is_some() {
+            // As it was, not where they are now.
+            lens.keep.drop_wanted();
+        }
         drop(lens);
         self.changed(cx);
         Arrival::There
@@ -674,6 +737,7 @@ impl Map {
     /// Something was heard, or a character moved.
     fn heard(&mut self, cx: &mut Context<Self>) {
         let intel = self.shared.intel.read(cx);
+        self.mine = intel.positions.iter().map(|(_, system)| *system).collect();
         let (known, said) = (intel.known.clone(), intel.said.clone());
         if !Rc::ptr_eq(&known, &self.reported) || !Rc::ptr_eq(&said, &self.said) {
             (self.reported, self.said) = (known, said);
@@ -758,6 +822,80 @@ impl Map {
     /// Whether New Eden's regions are what's shown.
     fn shows_regions(&self) -> bool {
         self.tab == Tab::Regions
+    }
+
+    /// Whether all there is fits the window as it is: there's nothing to
+    /// move.
+    fn stays_put(&self) -> bool {
+        let fits = || self.lens.borrow().camera(&self.chart).scale <= 1.0;
+        self.shows_regions() || (self.rows.is_some() && fits())
+    }
+
+    /// The gates of the shortest ways to a system in Nearby's rows, from
+    /// their nearer end, as far as they're shown.
+    fn way(&self, to: usize) -> Vec<(usize, usize)> {
+        let shown = |s: usize| self.chart.node(s).is_some();
+        let rows = self.rows.as_ref().filter(|_| shown(to));
+        let way = rows.map_or(Vec::new(), |rows| rows.way(self.data, to));
+        let seen = way.into_iter();
+        seen.filter(|&(from, to)| shown(from) && shown(to))
+            .collect()
+    }
+
+    /// Where a system is on the chart, or goes if it's on its way there: a
+    /// card has its place by that, and slides along.
+    fn goes_to(&self, system: usize) -> Option<(f32, f32)> {
+        match (&self.rows, &self.slide) {
+            (Some(rows), Some(_)) => rows.place_of(system),
+            _ => Some(self.chart.nodes[self.chart.node(system)?].at),
+        }
+    }
+
+    /// How far a system still is from there, in pixels.
+    fn off_place(&self, system: usize) -> (f32, f32) {
+        let lens = self.lens.borrow();
+        let (camera, settled) = (lens.camera(&self.chart), lens.settled(&self.chart));
+        let node = self.chart.node(system);
+        let node = node.filter(|_| self.slide.is_some() || camera != settled);
+        let at = node.map(|n| self.chart.nodes[n].at);
+        let off = at.zip(self.goes_to(system));
+        off.map_or((0.0, 0.0), |(at, to)| {
+            let (w, h) = lens.size;
+            let (at, to) = (camera.to_screen(at, w, h), settled.to_screen(to, w, h));
+            (at.0 - to.0, at.1 - to.1)
+        })
+    }
+
+    /// Where a system's card is, for its place by where the system goes.
+    fn along(&self, system: usize, ((a, b), (c, d)): Area) -> Area {
+        let (x, y) = self.off_place(system);
+        ((a + x, b + y), (c + x, d + y))
+    }
+
+    /// Places all along the ways to these, for cards to keep off them, and
+    /// what says how many a row leaves out.
+    fn way_places(&self, to: impl Iterator<Item = usize>) -> Vec<(f32, f32)> {
+        const PIECES: u8 = 4;
+        let place = |s: usize| self.goes_to(s);
+        let rest = self
+            .rows
+            .iter()
+            .flat_map(|rows| rows.rest.iter().map(|r| r.at));
+        let gates = to.flat_map(|to| self.way(to));
+        let ends = gates.filter_map(|(from, to)| Some((place(from)?, place(to)?)));
+        let along = |((ax, ay), (bx, by)): ((f32, f32), (f32, f32))| {
+            let part = move |i: u8| f32::from(i) / f32::from(PIECES);
+            let at = move |part: f32| (ax + (bx - ax) * part, ay + (by - ay) * part);
+            (0..PIECES).map(move |i| at(part(i)))
+        };
+        ends.flat_map(along).chain(rest).collect()
+    }
+
+    /// Whether a system is on the chart, or left out of one of its rows: it
+    /// takes another's place there once it's picked.
+    fn is_on_chart(&self, system: usize) -> bool {
+        let in_rows = || self.rows.as_ref().is_some_and(|rows| rows.has(system));
+        self.chart.node(system).is_some() || in_rows()
     }
 
     /// Whether the chart's systems aren't where its camera has them: its
@@ -868,10 +1006,20 @@ impl Map {
             true => self.shared.structures.read(cx).bridges().links,
             false => Rc::default(),
         };
-        let same = self.bridges_on == Some(self.chart.kind) && self.bridges.links == *links;
-        if !same {
-            self.bridges = Rc::new(Lines::new(self.data, &self.chart, &links));
-            self.bridges_on = Some(self.chart.kind);
+        let on = self.bridges_on.as_ref();
+        let same = on.is_some_and(|on| Rc::ptr_eq(on, &self.chart));
+        if !same || self.bridges.links != *links {
+            let mut lines = Lines::new(self.data, &self.chart, &links);
+            if self.rows.is_some() {
+                // A piece towards elsewhere would be over the next row.
+                lines.stubs.clear();
+            }
+            if self.slide.is_some() {
+                // What they go around is another system at each step.
+                lines.lines.iter_mut().for_each(Line::straighten);
+            }
+            self.bridges = Rc::new(lines);
+            self.bridges_on = Some(self.chart.clone());
         }
     }
 
@@ -881,7 +1029,7 @@ impl Map {
     fn keep_home(&mut self) {
         let home = self.home.filter(|&h| self.is_on_map(h));
         if let (Some(home), Tab::Region(_) | Tab::NewEden) = (home, self.tab) {
-            self.lens.borrow_mut().keep.wanted = Some(home);
+            self.lens.borrow_mut().keep.go_to(home, false);
         }
     }
 
@@ -943,7 +1091,7 @@ impl Map {
         let Some(home) = self.home.filter(|&h| self.is_on_map(h)) else {
             return;
         };
-        if self.shows_regions() || self.chart.node(home).is_none() {
+        if self.shows_regions() || !self.is_on_chart(home) {
             self.by_hand(cx, |map, _| map.go_home(true));
         }
         self.lens.borrow_mut().look = Some((home, aside));
@@ -1084,7 +1232,7 @@ impl Map {
         if !self.is_on_map(system) {
             return;
         }
-        if self.shows_regions() || self.chart.node(system).is_none() {
+        if self.shows_regions() || !self.is_on_chart(system) {
             let region = self.region_of(system);
             self.tab = if self.regions.contains(&region) {
                 Tab::Region(region)
@@ -1187,9 +1335,39 @@ impl Map {
     }
 
     fn set_nearby_jumps(&mut self, jumps: u32, cx: &mut Context<Self>) {
-        self.settings.nearby_jumps = jumps;
-        self.shared.edit(cx, move |c| c.map.nearby_jumps = jumps);
+        let set = move |settings: &mut MapSettings| match nearby_view(settings) {
+            View::Game => settings.nearby_jumps = jumps,
+            View::Rows => settings.nearby_rows = jumps,
+        };
+        set(&mut self.settings);
+        self.shared.edit(cx, move |c| set(&mut c.map));
         self.changed(cx);
+    }
+
+    fn set_nearby_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.settings.nearby_view = view.key().into();
+        self.shared
+            .edit(cx, move |c| c.map.nearby_view = view.key().into());
+        self.changed(cx);
+    }
+
+    /// How many jumps around a system Nearby shows, of so many at most.
+    fn nearby_jumps(&self) -> (u32, u32) {
+        let settings = &self.settings;
+        let (jumps, most) = match nearby_view(settings) {
+            View::Game => (settings.nearby_jumps, MOST_JUMPS),
+            View::Rows => (settings.nearby_rows, MOST_ROWS),
+        };
+        (jumps.clamp(1, most), most)
+    }
+
+    /// The chart of the systems around one.
+    fn around(&self, centre: usize) -> Kind {
+        let (jumps, _) = self.nearby_jumps();
+        match nearby_view(&self.settings) {
+            View::Game => Kind::Nearby { centre, jumps },
+            View::Rows => Kind::Rows { centre, jumps },
+        }
     }
 
     /// What's said of a system in its popup, besides the intel.
@@ -1392,10 +1570,9 @@ impl Map {
 
     /// Which chart a tab has now.
     fn kind(&self, tab: Tab) -> Kind {
-        let jumps = self.settings.nearby_jumps.clamp(1, MOST_JUMPS);
         match (tab, self.centre()) {
             (Tab::Region(region), _) => Kind::Region(region),
-            (Tab::Nearby, Some(centre)) => Kind::Nearby { centre, jumps },
+            (Tab::Nearby, Some(centre)) => self.around(centre),
             _ => Kind::NewEden,
         }
     }
@@ -1406,9 +1583,16 @@ impl Map {
         self.take_off();
         let kind = self.kind(self.tab);
         if kind != self.chart.kind {
-            if let Kind::Nearby { .. } = self.chart.kind {
-                self.nearby = self.lens.borrow_mut().cameras.remove(&self.chart.kind);
+            if let Kind::Nearby { .. } | Kind::Rows { .. } = self.chart.kind {
+                let camera = self.lens.borrow_mut().cameras.remove(&self.chart.kind);
+                self.nearby = camera.map(|camera| (self.chart.kind, camera));
             }
+            self.keep_zoom(kind);
+        }
+        if let Kind::Rows { centre, jumps } = kind {
+            self.lay_rows(centre, jumps);
+        } else if kind != self.chart.kind {
+            (self.rows, self.slide, self.seen) = Default::default();
             self.chart = match kind {
                 Kind::NewEden => self.new_eden.clone(),
                 _ => Rc::new(Chart::new(self.data, kind)),
@@ -1421,6 +1605,104 @@ impl Map {
         }));
         let shown: Vec<usize> = self.chart.nodes.iter().map(|n| n.system).collect();
         self.painted = Rc::new(Painted::new(self.mode, &self.inputs(), &shown));
+    }
+
+    /// Have the rows around another system as close as those there are, and
+    /// that system in view: from where the map looks now, as the systems
+    /// slide. With another number of jumps they fit.
+    fn keep_zoom(&mut self, to: Kind) {
+        let centre = zoom_stays(self.chart.kind, to);
+        if let Some((centre, (_, camera))) = centre.zip(self.nearby) {
+            let mut lens = self.lens.borrow_mut();
+            lens.cameras.insert(to, camera);
+            lens.keep.go_to(centre, !self.about.follows());
+        }
+    }
+
+    /// The rows around a system, if they aren't those there are: systems
+    /// slide to their new places, unless it's the window that changed.
+    fn lay_rows(&mut self, centre: usize, jumps: u32) {
+        let mine = self.mine.iter().chain(&self.picked);
+        let mut keep: Vec<usize> = self.intel.keys().chain(mine).copied().collect();
+        keep.sort_unstable();
+        keep.dedup();
+        let asked = Asked {
+            centre,
+            jumps,
+            space: self.space,
+            keep,
+            row_gates: self.settings.nearby_row_gates,
+        };
+        let last = self.rows.as_deref();
+        if last.is_some_and(|last| last.asked == asked) {
+            return;
+        }
+        let rows = Rows::new(self.data, asked, last);
+        let slides = last.is_some_and(|last| last.asked.space == self.space);
+        self.slide = (slides && self.shown && !self.still)
+            .then(|| Slide::new(&self.chart, &self.seen, &rows, Instant::now()))
+            .flatten();
+        if let (Some(last), false) = (last, slides) {
+            // What's in the middle stays there.
+            let mut lens = self.lens.borrow_mut();
+            let kind = Kind::Rows { centre, jumps };
+            let to = lens.keep.goes_to(kind);
+            if let Some(camera) = to.or(lens.cameras.get(&kind).copied()) {
+                let centre = rows.moved(last, camera.centre);
+                lens.cameras.insert(kind, Camera { centre, ..camera });
+            }
+            lens.keep.stop();
+        }
+        self.rows = Some(Rc::new(rows));
+        self.step_rows();
+    }
+
+    /// Have the rows' systems where they are by now.
+    fn step_rows(&mut self) {
+        let Some(rows) = self.rows.clone() else {
+            return;
+        };
+        let now = Instant::now();
+        let slide = self.slide.take().filter(|s| !s.is_over(now) && !self.still);
+        let (chart, seen) = match &slide {
+            Some(slide) => slide.at(self.data, &rows, now),
+            None => (rows.chart(self.data), Seen::new()),
+        };
+        self.slide = slide;
+        (self.chart, self.seen) = (Rc::new(chart), Rc::new(seen));
+    }
+
+    /// Whether systems are on their way to their places in the rows.
+    fn is_sliding(&self) -> bool {
+        let slide = self.slide.as_ref();
+        slide.is_some_and(|slide| !slide.is_over(Instant::now()))
+    }
+
+    /// Have the rows as they are drawn next, in `space`.
+    fn draw_rows(&mut self, space: Space, cx: &App) {
+        if self.rows.is_none() && !matches!(self.kind(self.tab), Kind::Rows { .. }) {
+            self.space = space;
+            return;
+        }
+        let slid = self.slide.is_some();
+        if slid {
+            self.step_rows();
+        }
+        let there = slid && self.slide.is_none();
+        let before = self.rows.clone();
+        self.space = space;
+        if let Kind::Rows { centre, jumps } = self.kind(self.tab) {
+            self.lay_rows(centre, jumps);
+        }
+        let same = match (&before, &self.rows) {
+            (Some(before), Some(rows)) => Rc::ptr_eq(before, rows),
+            _ => false,
+        };
+        if there || !same {
+            // The colours are about the systems shown.
+            self.work_out();
+        }
+        self.lay_bridges(cx);
     }
 
     /// What my characters have where, and what to keep up to date of it.
@@ -1503,9 +1785,180 @@ impl Map {
 /// read.
 const MOST_JUMPS: u32 = 10;
 
+fn nearby_view(settings: &MapSettings) -> View {
+    View::from_key(&settings.nearby_view).unwrap_or(View::Game)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearby_is_as_in_the_game_unless_it_is_rows() {
+        let view = |key: &str| {
+            nearby_view(&MapSettings {
+                nearby_view: key.into(),
+                ..MapSettings::default()
+            })
+        };
+        assert_eq!(nearby_view(&MapSettings::default()), View::Game);
+        assert_eq!(view("rows"), View::Rows);
+        assert_eq!(view("columns"), View::Game);
+    }
+
+    #[test]
+    fn rows_are_where_the_window_has_them() {
+        let data = eve_data::universe();
+        let space = Space {
+            size: (900.0, 600.0),
+            left: 0.0,
+            right: 900.0,
+        };
+        let asked = Asked {
+            centre: data.find("HED-GP").unwrap(),
+            jumps: 3,
+            space,
+            keep: Vec::new(),
+            row_gates: true,
+        };
+        let chart = Rows::new(data, asked, None).chart(data);
+        let mut lens = Lens {
+            size: space.size,
+            look: Some((data.find("SV5-8N").unwrap(), (0.0, 0.0))),
+            ..Lens::default()
+        };
+        // As Back may bring one of another view.
+        let other = Camera::fit(&chart, 900.0, 600.0).aside((90.0, 40.0));
+        lens.cameras.insert(chart.kind, other);
+        lens.go(&chart, None);
+        let camera = lens.camera(&chart);
+        for node in &chart.nodes {
+            let (x, y) = camera.to_screen(node.at, 900.0, 600.0);
+            assert!((x - node.at.0).abs() < 0.01 && (y - node.at.1).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn back_from_the_games_map_to_rows_and_the_other_way() {
+        let data = eve_data::universe();
+        let centre = data.find("HED-GP").unwrap();
+        let rows = Kind::Rows { centre, jumps: 3 };
+        let game = Kind::Nearby { centre, jumps: 3 };
+        let camera = Camera::fit(&Chart::new(data, game), 900.0, 600.0);
+        let mut lens = Lens::default();
+        lens.cameras.insert(game, camera);
+        // Left as rows, and it's as in the game now: that fits.
+        lens.back_to(game, Some((rows, camera)));
+        assert!(lens.cameras.is_empty());
+        lens.back_to(rows, Some((game, camera)));
+        assert!(lens.cameras.is_empty());
+        lens.back_to(rows, Some((rows, camera)));
+        assert_eq!(lens.cameras.get(&rows), Some(&camera));
+        lens.back_to(rows, None);
+        assert!(lens.cameras.is_empty());
+    }
+
+    #[test]
+    fn a_system_picked_leaves_nearby_where_it_looks() {
+        let (home, other) = (Some(1), Some(2));
+        let at = |around| At {
+            tab: Tab::Nearby,
+            around,
+            picked: None,
+            follow: around.is_none(),
+            camera: None,
+        };
+        let rows = |centre| Kind::Rows { centre, jumps: 3 };
+        // The zoom of now, not the one of the chart before.
+        assert!(at(None).is_still_shown(Tab::Nearby, rows(1), home));
+        assert!(at(other).is_still_shown(Tab::Nearby, rows(2), home));
+        // It's about another system, or another tab.
+        assert!(!at(None).is_still_shown(Tab::Nearby, rows(2), home));
+        assert!(!at(other).is_still_shown(Tab::Nearby, rows(1), home));
+        assert!(!at(None).is_still_shown(Tab::NewEden, Kind::NewEden, home));
+    }
+
+    #[test]
+    fn a_system_picked_during_a_slide_is_where_it_goes() {
+        let data = eve_data::universe();
+        let (w, h) = (900.0, 600.0);
+        let asked = Asked {
+            centre: data.find("HED-GP").unwrap(),
+            jumps: 3,
+            space: Space {
+                size: (w, h),
+                left: 0.0,
+                right: w,
+            },
+            keep: Vec::new(),
+            row_gates: true,
+        };
+        let rows = Rows::new(data, asked, None);
+        let system = data.find("SV5-8N").unwrap();
+        let there = rows.chart(data);
+        let mut passing = rows.chart(data);
+        let node = passing.node(system).unwrap();
+        passing.nodes[node].at.0 += 300.0;
+        let camera = |chart: &Chart| {
+            let mut lens = Lens {
+                size: (w, h),
+                look: Some((system, (0.0, 0.0))),
+                ..Lens::default()
+            };
+            let close = Camera::fit(chart, w, h).zoom_at(2.0, (0.0, h), (w, h), 1.0, chart);
+            lens.cameras.insert(chart.kind, close);
+            lens.go(chart, Some(&rows));
+            lens.camera(chart)
+        };
+        assert_eq!(camera(&passing), camera(&there));
+    }
+
+    #[test]
+    fn a_system_in_zoomed_rows_comes_to_the_middle_as_close_as_it_was() {
+        let data = eve_data::universe();
+        let (w, h) = (900.0, 600.0);
+        let asked = Asked {
+            centre: data.find("HED-GP").unwrap(),
+            jumps: 3,
+            space: Space {
+                size: (w, h),
+                left: 0.0,
+                right: w,
+            },
+            keep: Vec::new(),
+            row_gates: true,
+        };
+        let chart = Rows::new(data, asked, None).chart(data);
+        let system = data.find("SV5-8N").unwrap();
+        let mut lens = Lens {
+            size: (w, h),
+            look: Some((system, (0.0, 0.0))),
+            ..Lens::default()
+        };
+        let close = Camera::fit(&chart, w, h).zoom_at(2.0, (0.0, h), (w, h), 1.0, &chart);
+        lens.cameras.insert(chart.kind, close);
+        lens.go(&chart, None);
+        let camera = lens.camera(&chart);
+        assert_eq!(camera.scale, 2.0);
+        let at = chart.nodes[chart.node(system).unwrap()].at;
+        let (x, y) = camera.to_screen(at, w, h);
+        assert!(x > 0.0 && x < w && y > 0.0 && y < h);
+        assert_eq!(camera, camera.held(&chart));
+    }
+
+    #[test]
+    fn the_zoom_stays_after_a_jump_but_not_with_other_jumps_or_another_view() {
+        let rows = |centre, jumps| Kind::Rows { centre, jumps };
+        assert_eq!(zoom_stays(rows(1, 3), rows(2, 3)), Some(2));
+        assert_eq!(zoom_stays(rows(1, 3), rows(1, 4)), None);
+        let nearby = Kind::Nearby {
+            centre: 2,
+            jumps: 3,
+        };
+        assert_eq!(zoom_stays(nearby, rows(2, 3)), None);
+        assert_eq!(zoom_stays(rows(1, 3), nearby), None);
+        assert_eq!(zoom_stays(Kind::NewEden, rows(2, 3)), None);
+    }
 
     #[test]
     fn flying_out_of_a_region_starts_where_it_was() {

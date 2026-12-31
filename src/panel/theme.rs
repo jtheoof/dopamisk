@@ -373,6 +373,9 @@ pub mod size {
     pub const MAP_COLORS: Pixels = px(230.);
     pub const MAP_SHIP: Pixels = px(250.);
     pub const MAP_NUMBER: Pixels = px(110.);
+    /// "+4" at the end of a row of systems.
+    pub const MAP_REST_WIDE: Pixels = px(36.);
+    pub const MAP_REST_HIGH: Pixels = px(22.);
     /// Around a system's dot that's hollow.
     pub const MAP_RING: Pixels = px(1.5);
     /// A colour in a legend.

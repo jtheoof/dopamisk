@@ -68,6 +68,8 @@ pub struct Room<'a> {
     pub taken: &'a [Area],
     /// What it had better not: systems with intel or characters.
     pub systems: &'a [XY],
+    /// It goes under its system rather than beside it.
+    pub under: bool,
 }
 
 /// Where a popup of `size` goes by the system at `at`, `aside` from its
@@ -112,7 +114,10 @@ pub fn place(
     let covered =
         |(_, area): &(Spot, Area)| room.systems.iter().filter(|&&s| contains(*area, s)).count();
     // Where it's read the easiest first: level with its system.
-    [
+    let under = [Along::Middle, Along::After, Along::Before];
+    let under = under.map(|along| (Side::Below, along));
+    let under = under.into_iter().filter(|_| room.under);
+    let spots = [
         (Side::Right, Along::After),
         (Side::Left, Along::After),
         (Side::Below, Along::Middle),
@@ -123,10 +128,8 @@ pub fn place(
         (Side::Above, Along::Before),
         (Side::Below, Along::After),
         (Side::Below, Along::Before),
-    ]
-    .into_iter()
-    .filter_map(find)
-    .min_by_key(covered)
+    ];
+    under.chain(spots).filter_map(find).min_by_key(covered)
 }
 
 /// Where the system at `at` has to go for a card of `size` to have room by
@@ -244,6 +247,7 @@ mod tests {
             size: window,
             taken,
             systems,
+            under: false,
         };
         let free = room(&[], &[]);
         let put = |at, before, room: &Room| place(at, 20.0, size, before, room);
@@ -295,6 +299,7 @@ mod tests {
             size: (1000.0, 800.0),
             taken: &taken,
             systems: &[],
+            under: false,
         };
         let go = |at| make_room(at, aside, size, reach, &room).map(|(at, _)| at);
         // There's room already.
@@ -324,6 +329,7 @@ mod tests {
         ];
         let crowded = Room {
             systems: &systems,
+            under: false,
             ..room
         };
         let (at, (spot, _)) = make_room((300.0, 400.0), aside, size, reach, &crowded).unwrap();

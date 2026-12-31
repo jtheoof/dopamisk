@@ -240,10 +240,23 @@ impl MapView {
         }));
     }
 
-    /// Whether the regions leave the legend no room.
-    pub(super) fn no_legend(&self, cx: &gpui::App) -> bool {
+    /// Keep whether the regions, or Nearby's rows, leave the legend room, for
+    /// all that keeps off it.
+    pub(super) fn room_for_legend(&self, cx: &mut Context<Self>) {
+        let no_room = self.no_legend(cx);
+        if self.legend_at.no_room.replace(no_room) != no_room {
+            let view = cx.entity_id();
+            cx.defer(move |cx| cx.notify(view));
+        }
+    }
+
+    fn no_legend(&self, cx: &gpui::App) -> bool {
+        let map = self.state.read(cx);
+        if map.rows.is_some() {
+            return self.rows_space(cx).1;
+        }
         let laid = self.regions.now.as_ref();
-        self.state.read(cx).shows_regions() && laid.is_some_and(|laid| laid.plates.no_strip)
+        map.shows_regions() && laid.is_some_and(|laid| laid.plates.no_strip)
     }
 
     /// The region that's lit: the one the keys chose last, while they go to

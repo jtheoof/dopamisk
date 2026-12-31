@@ -132,6 +132,8 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
   watches it
 - [x] keep: all of New Eden, regions in tabs, search
 - [x] keep: the systems around a character, by distance
+- [x] not from Rift: the same systems in a row per jump, with the way to
+  hostiles lit
 - [x] keep: system colours by security, hostiles, jumps, kills, NPC
   kills and sovereignty
 - [x] keep: jump range from a system or character
