@@ -127,6 +127,8 @@ pub struct Saw {
     pub id: String,
     pub name: String,
     pub watched: Vec<Watch>,
+    /// What else changed: Messages has a line for it, and no alert is asked.
+    pub quiet: Vec<Watch>,
 }
 
 /// How a source is doing.
@@ -1013,10 +1015,18 @@ impl IntelSources {
             came: who.found(&c.came, 0),
             said: who.sides(c.before.iter().chain(&c.pilots)),
         };
-        let watched: Vec<Watch> = changed.into_iter().map(watch).collect();
-        if !watched.is_empty() {
+        let (news, quiet): (Vec<Change>, Vec<Change>) =
+            changed.into_iter().partition(|change| change.news);
+        let all = |changes: Vec<Change>| changes.into_iter().map(watch).collect::<Vec<_>>();
+        let (watched, quiet) = (all(news), all(quiet));
+        if !watched.is_empty() || !quiet.is_empty() {
             let id = id.to_string();
-            cx.emit(Saw { id, name, watched });
+            cx.emit(Saw {
+                id,
+                name,
+                watched,
+                quiet,
+            });
         }
     }
 
@@ -1038,8 +1048,12 @@ impl IntelSources {
         }
         for (id, blind) in saw {
             let name = self.find(&id, cx).map(|s| s.name).unwrap_or_default();
-            let watched = vec![blind];
-            cx.emit(Saw { id, name, watched });
+            cx.emit(Saw {
+                id,
+                name,
+                watched: vec![blind],
+                quiet: Vec::new(),
+            });
         }
     }
 

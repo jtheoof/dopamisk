@@ -1554,17 +1554,18 @@ Messages has only what a source really said, never what Dopamisk worked
 out. An intel watcher's changes are said: a line for each, never one for
 each read, after its tower and the system: "3 hostiles in Local: Ana Prime
 · Sabre, Bob Prime, +1", "4 hostiles in Local, 1 joined: " with whoever
-came first, "No hostiles in Local any more", "Not read for 2 minutes". When
+came first, "1 left, 2 hostiles in Local: ", "1 left, 3 hostiles in Local, 1
+joined: ", "No hostiles in Local any more", "Not read for 2 minutes". A line stays for its hour, whatever comes
+after it. When
 some are known to be reds or neutrals, the count says so: "1 red, 2
 neutrals, 1 other in Local", by EVE's flags, or the website's until EVE
 says, as the watcher's alerts do: the others are hostiles neither said
 anything of. It follows EVE once it answers, so it may differ from the
 alert's title, made before. The
 count is in `negative`, as a report's, and the pilots and their ships are
-drawn as on a report's line, symbols and pictures too. They're what alerts would go off
-for, with the same start and the same guard against pilots coming and
-going, whatever the alerts and the systems chosen for them, and the bell
-when one did. None is news by itself, as reads come every few seconds.
+drawn as on a report's line, symbols and pictures too. There's one whenever
+who is in Local changes, whether an alert could go off for it or not, and at
+the start for who is there already; the bell when an alert did. None is news by itself, as reads come every few seconds.
 Words that ask for attention have a `warning` icon before them: they
 aren't in `warning` themselves, which isn't readable in every theme.
 "clr" and "clear" are "Clear" after a check, both in `positive`.

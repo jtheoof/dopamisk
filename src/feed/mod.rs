@@ -8,9 +8,10 @@
 //!
 //! What's near enough to list is chosen in each Intel window, and the map
 //! opens cards by itself for what the main one lists. What an alert asked for
-//! always counts. More is kept than that: the last [`MOST`] of each kind that
-//! each choice lists, so that intel from afar doesn't push out what's near,
-//! nor kills what was said, and another choice has something to show at once.
+//! always counts. More is kept than that: of each kind, all of the last hour
+//! that each choice lists, up to [`LIMIT`], and older ones up to [`MOST`]. So
+//! intel from afar doesn't push out what's near, nor kills what was said, and
+//! another choice has something to show at once.
 //!
 //! It's kept in memory only, and goes when Dopamisk quits.
 
@@ -36,8 +37,11 @@ use crate::standings::Standings;
 
 pub use entry::{Entry, Kind, Message, Threat, Watched, What};
 
-/// The most entries of a kind listed, and kept for each choice of what is.
+/// The most entries of a kind kept for each choice of what's listed, once
+/// they're as old as they're listed for: what alerts asked for stays.
 const MOST: usize = 50;
+/// And before that, only for the memory: one every second or so.
+pub const LIMIT: usize = 5000;
 /// How much of what alerts asked for is remembered.
 const ASKED: usize = 500;
 /// After this long without a word of a system, in seconds, what's said of
@@ -102,6 +106,7 @@ impl History {
         range: Range,
         windows: Vec<Range>,
         jumps: &Rc<HashMap<usize, u32>>,
+        now: i64,
     ) -> bool {
         let same = range == self.range && windows == self.windows;
         if same && Rc::ptr_eq(jumps, &self.jumps) {
@@ -109,7 +114,7 @@ impl History {
         }
         self.windows = windows;
         (self.range, self.jumps) = (range, jumps.clone());
-        self.settle();
+        self.settle(now);
         true
     }
 
@@ -137,7 +142,7 @@ impl History {
     }
 
     /// Forget what no choice of how near lists.
-    pub fn settle(&mut self) {
+    pub fn settle(&mut self, now: i64) {
         let mut keep = vec![false; self.kept.len()];
         let always = [Near::Alerts, Near::Everywhere].map(|near| {
             let mut range = Range::default();
@@ -153,7 +158,9 @@ impl History {
             range
         });
         for range in always.into_iter().chain(jumps).chain(ranges().cloned()) {
-            self.list(&range).into_iter().for_each(|i| keep[i] = true);
+            self.list(&range, now)
+                .into_iter()
+                .for_each(|i| keep[i] = true);
         }
         let mut keep = keep.into_iter();
         self.kept.retain(|_| keep.next() == Some(true));
@@ -162,9 +169,9 @@ impl History {
         self.find_friends();
     }
 
-    /// The places of those in a range, or that an alert asked for: the last
-    /// of each kind.
-    fn list(&self, range: &Range) -> Vec<usize> {
+    /// The places of those in a range, or that an alert asked for: those that
+    /// aren't old, and the last of each kind.
+    fn list(&self, range: &Range, now: i64) -> Vec<usize> {
         // From the oldest: that a system is clear is listed with what
         // there was before.
         let mut systems = HashSet::new();
@@ -193,7 +200,7 @@ impl History {
         list.retain(|&i| {
             let count = each.entry(self.kept[i].kind()).or_default();
             *count += 1;
-            *count <= MOST
+            *count <= MOST || (*count <= LIMIT && !self.kept[i].is_old(now))
         });
         list
     }
@@ -415,8 +422,8 @@ impl History {
     }
 
     /// An intel watcher saw Local change: a line for each change in a
-    /// system, or each system it can't see any more. What isn't one of those
-    /// changes, as alerts have them, has none.
+    /// system, or each system it can't see any more, whether alerts ask for
+    /// such a change or not.
     pub fn watched(&mut self, watcher: &str, watch: &Watch) {
         for (system, time, watched) in self.watch_lines(watcher, watch) {
             self.watch_entry(system, time, watched);
@@ -439,13 +446,6 @@ impl History {
     /// The lines of what a watcher saw: where, when, and what. Friends never
     /// count, nor are they counted.
     fn watch_lines(&self, watcher: &str, watch: &Watch) -> Vec<(usize, i64, Watched)> {
-        let watched = |change, there, came, said: &Sides| Watched {
-            watcher: watcher.to_string(),
-            change,
-            there,
-            came,
-            said: said.clone(),
-        };
         match watch {
             Watch::Local {
                 system,
@@ -458,21 +458,33 @@ impl History {
                 let hostiles_of = |found: &[Found]| self.who.without_friends(found, |_| false);
                 let (before, there, came) =
                     (hostiles_of(before), hostiles_of(there), hostiles_of(came));
-                let change = local_change(hostiles(&before), hostiles(&there), hostiles(&came));
-                change.map_or_else(Vec::new, |change| {
-                    vec![(*system, *read, watched(change, there, came, said))]
-                })
+                let Some(moved) = Moved::between(&before, &there, came) else {
+                    return Vec::new();
+                };
+                let watched = Watched {
+                    watcher: watcher.to_string(),
+                    change: moved.change,
+                    there,
+                    came: moved.came,
+                    joined: moved.joined,
+                    left: moved.left,
+                    said: said.clone(),
+                };
+                vec![(*system, *read, watched)]
             }
-            Watch::Blind { systems, since } => (systems.iter())
-                .map(|&s| {
-                    let none = Sides::new();
-                    (
-                        s,
-                        *since,
-                        watched(Sees::Blind, Vec::new(), Vec::new(), &none),
-                    )
-                })
-                .collect(),
+            Watch::Blind { systems, since } => {
+                let blind = Watched {
+                    watcher: watcher.to_string(),
+                    change: Sees::Blind,
+                    there: Vec::new(),
+                    came: Vec::new(),
+                    joined: 0,
+                    left: 0,
+                    said: Sides::new(),
+                };
+                let lines = systems.iter().map(|&s| (s, *since, blind.clone()));
+                lines.collect()
+            }
         }
     }
 
@@ -706,6 +718,68 @@ impl History {
     }
 }
 
+/// Who came and who left, between two reads of Local.
+struct Moved {
+    change: Sees,
+    /// Those with a name.
+    came: Vec<Found>,
+    joined: u32,
+    left: u32,
+}
+
+impl Moved {
+    /// `came`: those the watcher says came. None if the same are there. One
+    /// who has a name now, or has none any more, neither came nor left.
+    fn between(before: &[Found], there: &[Found], came: Vec<Found>) -> Option<Moved> {
+        let (was, now) = (hostiles(before), hostiles(there));
+        let named = |found: &Found| matches!(found, Found::Pilot { .. });
+        let not_in = |all: &[Found], others: &[Found]| -> Vec<Found> {
+            let is_new = |f: &&Found| named(f) && !others.iter().any(|o| o.same(f));
+            all.iter().filter(is_new).cloned().collect()
+        };
+        let unnamed = |found: &[Found]| {
+            let named = found.iter().filter(|f| named(f)).count();
+            hostiles(found).saturating_sub(u32::try_from(named).unwrap_or(u32::MAX))
+        };
+        let (others_were, others_are) = (unnamed(before), unnamed(there));
+        // So many of `found` at least, but for those who may be the others.
+        let moved = |found: &[Found], others: u32, by_count: u32| {
+            (hostiles(found).saturating_sub(others)).max(by_count)
+        };
+        let gone = not_in(before, there);
+        let left = moved(
+            &gone,
+            others_are.saturating_sub(others_were),
+            was.saturating_sub(now),
+        );
+        let change = local_change(was, now, hostiles(&came));
+        let (came, joined) = match change {
+            Some(_) => {
+                let joined = hostiles(&came);
+                (came.into_iter().filter(named).collect(), joined)
+            }
+            None => {
+                let came = not_in(there, before);
+                let others = others_were.saturating_sub(others_are);
+                let joined = moved(&came, others, now.saturating_sub(was));
+                (came, joined)
+            }
+        };
+        let change = match change {
+            Some(change) => change,
+            None if joined > 0 => Sees::Joins,
+            None if left > 0 => Sees::Hostiles,
+            None => return None,
+        };
+        Some(Moved {
+            change,
+            came,
+            joined,
+            left,
+        })
+    }
+}
+
 /// How much is new: what my alerts asked for, or Dopamisk saw near my
 /// characters, and the rest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -780,6 +854,8 @@ mod tests {
     use crate::notifications::Own;
 
     const HERE: usize = 7;
+    /// When all that's told here is old.
+    const OLD: i64 = 10_000_000_000;
 
     /// A history that's settled after each thing it's told.
     #[derive(Default)]
@@ -795,7 +871,7 @@ mod tests {
     impl Told {
         fn tell<R>(&mut self, tell: impl FnOnce(&mut History) -> R) -> R {
             let told = tell(&mut self.0);
-            self.0.settle();
+            self.0.settle(OLD);
             told
         }
 
@@ -831,12 +907,12 @@ mod tests {
             let mut range = Range::default();
             (range.near, range.jumps) = (near, within);
             let jumps = (0..500).map(|i| (HERE + i, i as u32 * 5)).collect();
-            assert!(self.0.choose(range, Vec::new(), &Rc::new(jumps)));
+            assert!(self.0.choose(range, Vec::new(), &Rc::new(jumps), OLD));
         }
 
         /// What the main window's range lets in.
         fn entries(&self) -> Vec<Rc<Entry>> {
-            let list = self.list(&self.range).into_iter();
+            let list = self.list(&self.range, OLD).into_iter();
             list.map(|i| self.kept[i].clone()).collect()
         }
 
@@ -970,11 +1046,12 @@ mod tests {
             said: Sides::new(),
         };
         saw(&mut history, unnamed);
-        // Fewer, but not none: none of those changes.
-        saw(&mut history, local(HERE, 140, 3, &[1], &[]));
+        // Fewer, but not none: no alert asks for that.
+        saw(&mut history, local(HERE, 140, 3, &[1, 2], &[]));
         assert_eq!(
             all(&history),
             [
+                (140, "1 left, 2 hostiles in Local:; Pilot 1; Pilot 2".into()),
                 (135, "2 hostiles in Local".into()),
                 (130, "Not read for 2 minutes".into()),
                 (130, "Not read for 2 minutes".into()),
@@ -990,6 +1067,127 @@ mod tests {
         assert_eq!(history.entries()[0].sources(), [Source::website("Tower")]);
         // Reads come every few seconds: none is news by itself.
         assert_eq!(history.unseen(), 0);
+    }
+
+    #[test]
+    fn a_line_whenever_who_is_in_local_changes() {
+        use crate::standings::tests::{ana_and, FRIEND};
+        // Who was there, who is, and who came as far as the watcher knows.
+        let line = |before: &[Found], there: &[Found], came: &[Found]| {
+            let mut history = all_intel();
+            history.0.know(Rc::new(ana_and()));
+            let watch = Watch::Local {
+                system: HERE,
+                read: 100,
+                before: before.to_vec(),
+                there: there.to_vec(),
+                came: came.to_vec(),
+                said: Sides::new(),
+            };
+            history.tell(|h| h.watched("Tower", &watch));
+            assert_eq!(history.unseen(), 0);
+            all(&history).pop().map(|(_, line)| line)
+        };
+        let says = |line: &str| Some(line.to_string());
+        let (ana, bob, cyd, friend) = (pilot(2), pilot(3), pilot(4), pilot(FRIEND));
+        let others = |n| Found::Others(n);
+        let both = [ana.clone(), bob.clone()];
+        // There already when Dopamisk started.
+        assert_eq!(
+            line(&[], &both, &[]),
+            says("2 hostiles in Local:; Pilot 2; Pilot 3")
+        );
+        assert_eq!(
+            line(&both, &both[1..], &[]),
+            says("1 left, 1 hostile in Local:; Pilot 3")
+        );
+        assert_eq!(
+            line(&[others(3)], &[others(1)], &[]),
+            says("2 left, 1 hostile in Local")
+        );
+        // One for another: a new one, and one who was there a while ago.
+        for came in [&both[1..], &[]] {
+            assert_eq!(
+                line(&both[..1], &both[1..], came),
+                says("1 left, 1 hostile in Local, 1 joined:; Pilot 3")
+            );
+        }
+        // More of them, that no alert has as joining.
+        assert_eq!(
+            line(&both[..1], &both, &[]),
+            says("2 hostiles in Local, 1 joined:; Pilot 3; Pilot 2")
+        );
+        assert_eq!(
+            line(&both[..1], &[ana.clone(), others(2)], &[]),
+            says("3 hostiles in Local, 2 joined:; Pilot 2; +2")
+        );
+        assert_eq!(line(&both, &[], &[]), says("No hostiles in Local any more"));
+        // The same, in another order, or with a name that was looked up since
+        // or that can't be read any more.
+        assert_eq!(line(&both, &[bob.clone(), ana.clone()], &[]), None);
+        let unsure = [ana.clone(), others(1)];
+        assert_eq!(line(&unsure, &both, &[]), None);
+        assert_eq!(line(&both, &unsure, &[]), None);
+        // Friends never count.
+        let with_friend = [ana.clone(), friend.clone()];
+        assert_eq!(line(&with_friend, &both[..1], &[]), None);
+        assert_eq!(
+            line(&both[..1], &with_friend, std::slice::from_ref(&friend)),
+            None
+        );
+        assert_eq!(line(&[], &[friend], &[]), None);
+        // Nobody's counted twice: one who came has no name yet.
+        assert_eq!(
+            line(&[others(2)], &[cyd, others(3)], &[others(1)]),
+            says("4 hostiles in Local, 1 joined:; Pilot 4; +3")
+        );
+    }
+
+    #[test]
+    fn every_line_stays_for_its_hour() {
+        let mut history = all_intel();
+        let range = history.range.clone();
+        let lines = |history: &Told, now| history.list(&range, now).len();
+        let blind = |i: i64| Watched {
+            watcher: format!("Tower {i}"),
+            change: Sees::Blind,
+            there: Vec::new(),
+            came: Vec::new(),
+            joined: 0,
+            left: 0,
+            said: Sides::new(),
+        };
+        for i in 0..200 {
+            let there: &[u64] = if i % 2 == 0 { &[1] } else { &[] };
+            let watch = local(HERE, i, (i % 2) as u32, there, there);
+            history.0.watched("Tower", &watch);
+            history.0.settle(i);
+        }
+        assert_eq!(lines(&history, 200), 200);
+        // The first ones are an hour old, then all but the last few.
+        assert_eq!(lines(&history, 3600), 199);
+        assert_eq!(lines(&history, 3600 + 100), 99);
+        history.0.settle(3600 + 190);
+        assert_eq!(history.kept.len(), MOST);
+        // What EVE told is listed for a day.
+        use crate::eve_notifications::{examples, kinds::Group};
+        let start = 1_797_711_600;
+        for id in 0..80 {
+            let mut message = examples::of(Group::Attacked, start + id).unwrap();
+            message.id = id as u64;
+            history.0.eve(&Rc::new(message), true);
+        }
+        history.0.settle(start + 86_400 - 1);
+        assert_eq!(history.kept.len(), MOST + 80);
+        history.0.settle(start + 90_000);
+        assert_eq!(history.kept.len(), 2 * MOST);
+        // Only so many, for the memory.
+        for i in 0..LIMIT as i64 + 10 {
+            history.0.watch_entry(HERE, start + i / 5, blind(i));
+        }
+        history.0.tidy();
+        history.0.settle(start);
+        assert_eq!(history.kept.len(), LIMIT + MOST);
     }
 
     #[test]
@@ -1217,7 +1415,7 @@ mod tests {
         assert_eq!(history.systems(), [3, 2, 1, 0]);
         // Nothing to list anew, to keep what's drawn.
         let (range, jumps) = (history.range.clone(), history.jumps.clone());
-        assert!(!history.0.choose(range, Vec::new(), &jumps));
+        assert!(!history.0.choose(range, Vec::new(), &jumps, OLD));
     }
 
     #[test]

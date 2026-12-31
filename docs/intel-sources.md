@@ -76,11 +76,12 @@ would a password, and only for a website you trust.
 Which systems are watched is a secret of those who watch them: mind who you
 show your map to.
 
-Intel's **Messages** has a line for each change a watcher saw, as alerts
-would have it, whatever your alerts: hostiles appear (with who they are),
-one joins (who came first), the system is clear again, or it can't be seen
-any more. Not one for each read. A line has the bell when an alert went off
-for it, and **Sources**, under Intel Watchers, can leave a watcher out.
+Intel's **Messages** has a line each time who is in Local changes: when hostiles
+come or leave, when the system is clear again, and when it can't be seen any
+more. You also get a line for who was there already when Dopamisk started, and
+for what changed while the website didn't answer, but no alert goes off for
+those. Each line stays for an hour. It has a bell if an alert went off for it.
+To leave a watcher out, untick it in **Sources**, under Intel Watchers.
 
 ### Alerts
 
