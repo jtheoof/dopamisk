@@ -34,7 +34,7 @@ use gpui::layer_shell::Anchor;
 use gpui::{
     canvas, div, point, prelude::*, AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle,
     DispatchPhase, Edges, Entity, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, Task, Window, WindowId, WindowKind,
+    MouseUpEvent, Pixels, Point, SharedString, Size, Task, Window, WindowId, WindowKind,
 };
 use gpui_component::Icon;
 
@@ -477,8 +477,6 @@ struct Bar {
     over: Option<Entry>,
     held: Option<Held>,
     opening_menu: bool,
-    /// The window's height that its input region was set for.
-    region: Pixels,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -504,9 +502,8 @@ impl Bar {
             // What an Intel window shows, which its number goes by, and the
             // icons' order.
             cx.observe(&store, |_, _, cx| cx.notify()),
-            cx.observe_window_bounds(window, |bar, window, _| bar.keep_to_bar(window)),
         ];
-        let mut bar = Bar {
+        Bar {
             panel,
             side,
             reserve,
@@ -514,11 +511,8 @@ impl Bar {
             over: None,
             held: None,
             opening_menu: false,
-            region: Pixels::ZERO,
             _subs: subs,
-        };
-        bar.keep_to_bar(window);
-        bar
+        }
     }
 
     /// Leave nothing of it to see, or show it again. Its window stays, for it
@@ -530,35 +524,22 @@ impl Bar {
         self.hidden = hidden;
         // What was being dragged goes back.
         (self.held, self.over) = (None, None);
-        self.region = Pixels::ZERO;
-        self.keep_to_bar(window);
         if self.reserve {
             window.set_exclusive_zone(if hidden { Pixels::ZERO } else { size::DOCK });
         }
     }
 
-    /// Take the pointer on the bar, not on what's see-through.
-    fn keep_to_bar(&mut self, window: &mut Window) {
-        let view = window.viewport_size();
-        if view.height == self.region {
-            return;
-        }
-        self.region = view.height;
-        let bar = (!self.hidden).then(|| self.bounds(window));
-        window.set_input_region(Some(bar.as_slice()));
+    /// Take the pointer on the bar, not on what's see-through, and nowhere
+    /// while it's hidden. Said anew each time it's drawn: as it opens, the
+    /// window can be as wide as the screen for a moment, already as high as
+    /// it stays, and on the right the bar is somewhere else then.
+    fn keep_to_bar(&self, window: &Window) -> impl IntoElement {
+        layer::take_clicks((!self.hidden).then(|| self.bounds(window)))
     }
 
     /// Where the bar is in its window.
     fn bounds(&self, window: &Window) -> Bounds<Pixels> {
-        let view = window.viewport_size();
-        let x = match self.side {
-            DockSide::Right => view.width - size::DOCK,
-            DockSide::Left | DockSide::Off => Pixels::ZERO,
-        };
-        Bounds {
-            origin: point(x, Pixels::ZERO),
-            size: gpui::size(size::DOCK, view.height),
-        }
+        bar_in(window.viewport_size(), self.side)
     }
 
     fn press(&mut self, entry: Entry, cx: &mut Context<Self>) {
@@ -875,10 +856,23 @@ impl Bar {
     }
 }
 
+/// Where the bar is in a window of the size `view`.
+fn bar_in(view: Size<Pixels>, side: DockSide) -> Bounds<Pixels> {
+    let x = match side {
+        DockSide::Right => view.width - size::DOCK,
+        DockSide::Left | DockSide::Off => Pixels::ZERO,
+    };
+    Bounds {
+        origin: point(x, Pixels::ZERO),
+        size: gpui::size(size::DOCK, view.height),
+    }
+}
+
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let take_clicks = self.keep_to_bar(window);
         if self.hidden {
-            return div();
+            return div().child(take_clicks);
         }
         let t = tokens(window, cx);
         let right = self.side == DockSide::Right;
@@ -935,6 +929,7 @@ impl Render for Bar {
             .when(right, |d| d.justify_end())
             .font_family(font(cx))
             .child(bar)
+            .child(take_clicks)
             // Once the pointer has left the dock, gpui still goes by where it
             // last was: what's there would look hovered.
             .when(!window.is_window_hovered(), |d| {
@@ -962,6 +957,23 @@ mod tests {
         };
         held.move_to(down + point(Pixels::ZERO, size::DOCK * by), false);
         held
+    }
+
+    /// What Hyprland was seen to do as the dock opens: the screen's width
+    /// first, then its own, with the same height.
+    #[test]
+    fn the_bar_follows_the_width_alone() {
+        let px = gpui::px;
+        let bar = |width, side| {
+            let bar = bar_in(gpui::size(px(width), px(2116.)), side);
+            assert_eq!(bar.size, gpui::size(size::DOCK, px(2116.)));
+            bar.left()
+        };
+        let widths = [3840., 288.];
+        let right = widths.map(|width| bar(width, DockSide::Right));
+        assert_eq!(right, [px(3840.) - size::DOCK, px(288.) - size::DOCK]);
+        let left = widths.map(|width| bar(width, DockSide::Left));
+        assert_eq!(left, [Pixels::ZERO; 2]);
     }
 
     #[test]
