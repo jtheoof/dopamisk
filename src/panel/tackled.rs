@@ -107,7 +107,7 @@ impl Tackled {
             tick: None,
             _subs: vec![
                 cx.observe(store, |this: &mut Self, _, cx| {
-                    if !this.settings(cx).on {
+                    if !this.is_on(cx) {
                         this.tackles.clear();
                     }
                     this.look(cx);
@@ -116,6 +116,10 @@ impl Tackled {
                 cx.observe(crew, |this, _, cx| this.look(cx)),
             ],
         })
+    }
+
+    fn is_on(&self, cx: &App) -> bool {
+        self.store.read(cx).config().alerts.is_tackled_on()
     }
 
     fn settings<'a>(&self, cx: &'a App) -> &'a Settings {
@@ -131,7 +135,7 @@ impl Tackled {
     /// Something happened to one of my characters just now.
     pub fn happened(&mut self, happened: &Happened, cx: &mut Context<Self>) -> Told {
         let settings = self.settings(cx);
-        if !settings.on {
+        if !self.is_on(cx) {
             return Told::default();
         }
         let (now, pilot) = (now(), &happened.character);

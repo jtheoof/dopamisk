@@ -570,7 +570,7 @@ fn main() -> Result<()> {
                 println!("the daemon log says where (usually ~/.local/state/dopamisk/scan).");
             }
             Ok(_) => println!(
-                "Nothing is captured: make an In-Game Threat alert first, or resume the threat watch."
+                "Nothing is captured: make an In-Game Threat alert first, or turn them on again."
             ),
             Err(e) => println!("Dopamisk isn't running ({e})"),
         },

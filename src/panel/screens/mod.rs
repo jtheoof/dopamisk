@@ -175,12 +175,6 @@ pub trait Screen: Sized + 'static {
         News::default()
     }
 
-    /// What there is to say of all of its tab, over the columns, when it
-    /// shares the tab with others. It has to notify when that changes.
-    fn above(&self, _cx: &App) -> Option<AnyElement> {
-        None
-    }
-
     /// Whether a form of it is open that has all of its tab for itself, also
     /// when it shares the tab with others. A change of it has to notify.
     fn has_the_tab(&self, _cx: &App) -> bool {
@@ -352,7 +346,6 @@ pub trait AnyScreen {
     fn lead_to(&self, _title: &str, _cx: &mut App) {}
     fn icon(&self) -> Icon;
     fn news(&self, cx: &App) -> News;
-    fn above(&self, cx: &App) -> Option<AnyElement>;
     fn has_the_tab(&self, cx: &App) -> bool;
     fn unsaved(&self, cx: &App) -> Option<AnyElement>;
     fn default_size(&self) -> (u32, u32);
@@ -403,10 +396,6 @@ impl<S: Screen> AnyScreen for Entity<S> {
 
     fn news(&self, cx: &App) -> News {
         self.read(cx).news(cx)
-    }
-
-    fn above(&self, cx: &App) -> Option<AnyElement> {
-        self.read(cx).above(cx)
     }
 
     fn has_the_tab(&self, cx: &App) -> bool {

@@ -191,21 +191,10 @@ impl Regions {
                 local_scan::scan_dir().display()
             ))
         } else {
-            Err(
-                "Nothing is captured: make an alert or set a region first, or resume the watch."
-                    .into(),
-            )
+            Err("Nothing is captured: set a region first, or make an alert that's on.".into())
         };
         self.note = Some((watch, note));
         cx.notify();
-    }
-
-    /// Lift the threat toggle hotkey's pause.
-    pub fn resume(&mut self, cx: &mut Context<Self>) {
-        if let Some(shared) = local_scan::shared() {
-            shared.set_paused(false);
-        }
-        self.refresh(cx);
     }
 
     /// Read what the scanner sees now, and the tabs' pictures not loaded

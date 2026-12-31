@@ -100,8 +100,6 @@ fn words(watch: Watch) -> &'static Words {
 pub struct Threats {
     shared: Shared,
     visible: bool,
-    /// The watch was paused when last looked at.
-    paused: bool,
 }
 
 impl Screen for Threats {
@@ -109,25 +107,11 @@ impl Screen for Threats {
     const ICON: IconName = icons::THREATS;
     type View = ThreatsView;
 
-    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
-        // It notifies for much more than that.
-        cx.observe(&shared.regions, |this, regions, cx| {
-            let paused = regions.read(cx).seen.paused;
-            if paused != this.paused {
-                this.paused = paused;
-                cx.notify();
-            }
-        })
-        .detach();
+    fn new(shared: &Shared, _: &mut Context<Self>) -> Self {
         Threats {
             shared: shared.clone(),
             visible: false,
-            paused: shared.regions.read(cx).seen.paused,
         }
-    }
-
-    fn above(&self, _: &App) -> Option<AnyElement> {
-        self.paused.then(|| paused(&self.shared))
     }
 
     fn view(
@@ -168,24 +152,6 @@ impl Threats {
             }
         });
     }
-}
-
-/// The pause the threat toggle hotkey set, with a way out.
-pub fn paused(shared: &Shared) -> AnyElement {
-    let regions = shared.regions.clone();
-    // What's wrong first, then the way out.
-    row()
-        .child(Note::new(
-            "Threat watch is paused (shortcut): no captures, no alerts.",
-            Tone::Negative,
-        ))
-        .child(
-            ButtonRow::new().button(
-                Button::new("resume", "Resume")
-                    .on_click(move |_, _, cx| regions.update(cx, |r, cx| r.resume(cx))),
-            ),
-        )
-        .into_any_element()
 }
 
 /// Where the keyboard goes when a screen's box opens, and when it closes.
@@ -255,10 +221,7 @@ pub fn region_buttons(
     cx: &App,
 ) -> ButtonRow {
     let w = words(watch);
-    let (picking, paused) = {
-        let regions = shared.regions.read(cx);
-        (regions.picking, regions.seen.paused)
-    };
+    let picking = shared.regions.read(cx).picking;
     if picking == Some(watch) {
         // In a form, what goes on is the primary one.
         let apply =
@@ -290,8 +253,8 @@ pub fn region_buttons(
     };
     let regions = shared.regions.clone();
     let set = Button::new((w.id, 4usize), set)
-        // One box at a time, and none that can't see anything.
-        .disabled(picking.is_some() || paused)
+        // One box at a time.
+        .disabled(picking.is_some())
         .focus(focuses.region(watch))
         .on_click(move |_, _, cx| regions.update(cx, |r, cx| r.pick(watch, screen, cx)));
     ButtonRow::new().button(set)

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use image::RgbImage;
 
+use crate::alerts::kind::Kind;
 use crate::alerts::rules::{Rule, When};
 use crate::config::{Config, OverviewTab, ScanRegion, ScanSettings};
 use crate::local_scan::{self, overview, ClientStatus, GridStatus, GridView, SeenTab, Watch};
@@ -26,8 +27,6 @@ pub struct ClientLine {
 /// What the scanner sees right now, as the screen shows it.
 #[derive(Default, PartialEq, Eq)]
 pub struct Seen {
-    /// The threat toggle hotkey paused both watchers.
-    pub paused: bool,
     /// Every client's Local, by character name.
     pub local: Vec<ClientLine>,
     /// Every client's overview, by character name.
@@ -55,7 +54,6 @@ impl Seen {
         let local = shared.status();
         let grid = shared.grid_status();
         Seen {
-            paused: shared.paused(),
             local: sorted(&local, local_line),
             grid: sorted(&grid, |n, s| grid_line(n, s, docked.get(n).copied())),
             selected_in: selected_in(&grid),
@@ -333,6 +331,11 @@ pub fn told(config: &Config, watch: Watch, blocked: bool) -> Told {
             None => is(format!("{on}."), Tone::Positive),
             Some(lacks) => is(format!("{on}, but its {lacks}."), Tone::Negative),
         };
+    }
+    let kind = Kind::Threat;
+    if !all.is_empty() && !alerts.is_kind_on(kind) {
+        let says = format!("{} is off: no alerts for {name}.", kind.label());
+        return is(says, Tone::Negative);
     }
     match &all[..] {
         [] => {
@@ -729,6 +732,13 @@ mod tests {
         c.alerts.groups_off = vec!["Home".into()];
         let off = "Your alert for Local is off, with its group “Home”.";
         assert_eq!(says(&c, Local), is(off, "negative", false));
+        // The whole type comes before its group.
+        c.alerts.switch_kind(Kind::Threat, false);
+        let off = "In-Game Threat is off: no alerts for Local.";
+        assert_eq!(says(&c, Local), is(off, "negative", false));
+        let off = "In-Game Threat is off: no alerts for the overview.";
+        assert_eq!(says(&c, Grid), is(off, "negative", false));
+        c.alerts.switch_kind(Kind::Threat, true);
         c.alerts.rules[0].enabled = false;
         assert_eq!(says(&c, Local).0, "Your alert for Local is off.");
         c.alerts.rules.push(Rule {

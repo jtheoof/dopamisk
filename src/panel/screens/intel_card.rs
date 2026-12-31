@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_component::Icon;
 
+use crate::alerts::kind;
 use crate::clock::ago;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::popup::{self, Flies, Popup, Row, What};
@@ -95,6 +96,8 @@ pub struct Watching {
     pub id: String,
     pub name: SharedString,
     pub alerts: bool,
+    /// Whether alerts for what watchers see are on at all.
+    pub kind_on: bool,
     pub sources: Entity<IntelSources>,
 }
 
@@ -107,6 +110,7 @@ impl Watching {
             false => (icons::NO_ALERTS, format!("Turn On Alerts for {name}")),
         };
         let says = match on {
+            _ if !self.kind_on => format!("{} is off in Alerts.", kind::Kind::Watchers.label()),
             true => format!("What {} sees here may alert.", self.name),
             false => format!("What {} sees here doesn't alert.", self.name),
         };

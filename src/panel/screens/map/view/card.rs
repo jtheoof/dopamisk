@@ -12,6 +12,7 @@ use gpui_component::scroll::ScrollableElement as _;
 
 use super::menu::From;
 use super::MapView;
+use crate::alerts::kind;
 use crate::eve_data::{self, types::Types};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
@@ -660,6 +661,11 @@ impl MapView {
                         id,
                         name: w.source.clone(),
                         alerts: w.alerts,
+                        kind_on: map
+                            .shared
+                            .config(cx)
+                            .alerts
+                            .is_kind_on(kind::Kind::Watchers),
                         sources: map.shared.sources.clone(),
                     });
                     popup::watch_line(w, look).children(watching.map(|w| w.bell(system, name)))

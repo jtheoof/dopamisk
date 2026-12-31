@@ -16,7 +16,7 @@
 <main>
 <h1>Alerts</h1>
 <p class="lead">You choose what's worth a sound or a notification. Dopamisk tells you over the game, even with its windows closed if you <a href="clients.html#windows">keep it running</a>.</p>
-<figure><img src="img/alerts.png" width="1100" height="620" alt="The Alerts tab with three alerts, each under its type: hostiles within five jumps, Tackled, and what happens while you mine"></figure>
+<figure><img src="img/alerts.png" width="1100" height="620" alt="The Alerts tab with three alerts, each under its type with a bell. The bell of In-Game Threat is crossed out, so its alert, Tackled, is off"></figure>
 
 <h2>Make an alert</h2>
 <p>In the settings, open <b>Alerts</b> and press <b>New Alert</b>. Choose what sets it off, then what it does. <b>Try It</b> shows you how it looks and sounds.</p>
@@ -31,6 +31,10 @@
 </dl>
 <p>What happens in the game comes from EVE's logs. Turn on <b>Log game info to file</b> and <b>Log chat to file</b> in EVE's settings, and play the game in English.</p>
 
+<h2 id="off">Turn a type off for a while</h2>
+<p>In a fleet fight you know that you're being shot at. Under <b>Your Alerts</b>, click the bell beside <b>In-Game Threat</b>, and all alerts of that type are off, <b>Tackled</b> too. Click it again when you're back home. Alerts you had turned off one by one stay off. Every type has its own bell.</p>
+<p>You can also do this with a key, without leaving the game. Under <b>Shortcuts</b> in the settings, choose one for <b>Threat Alerts On or Off</b>. Take a key that neither EVE nor your desktop uses. Each time you press it, a desktop notification says whether the alerts are on or off now. They stay off until you turn them on again, even if you restart Dopamisk.</p>
+
 <h2 id="tackled">When you're tackled</h2>
 <p>The <b>Tackled</b> alert is on from the start. It tells you which character is held, who holds it, what they fly and which system it's in. It can also remind you what to do in that ship. <b>Copy for Fleet</b> and <b>Copy for Discord</b> give you a message to paste. Dopamisk never sends one itself. It can't see bubbles, because EVE doesn't log them.</p>
 
@@ -41,7 +45,7 @@
   <li>Press <b>Set Region</b>. A box opens over your client. Put it over the coloured flags in Local, or over the tabs and rows of the overview.</li>
   <li>The box shows what it counts. If that's right, press <b>Apply Region</b>.</li>
 </ol>
-<p>While an alert for Local is on, the <a href="map.html">map</a> shows those hostiles too, in the system your character is in. The system's card opens when hostiles come, and again when more of them do. It says how many there are and when Dopamisk last looked. An empty Local doesn't clear a system on the map, because part of the list may be covered or scrolled away.</p>
+<p>While an alert for Local is on, and In-Game Threat isn't <a href="#off">turned off</a>, the <a href="map.html">map</a> shows those hostiles too, in the system your character is in. The system's card opens when hostiles come, and again when more of them do. It says how many there are and when Dopamisk last looked. An empty Local doesn't clear a system on the map, because part of the list may be covered or scrolled away.</p>
 <p>In Local it counts red, orange, yellow and teal flags. Neutrals are grey in EVE, so they don't count until you give them another colour in EVE's overview settings.</p>
 <p>On the overview it counts every ship and rat, but only while your first tab is selected. You can choose other tabs under <b>Intel</b>. A minimized client can't be watched.</p>
 <p>Tick <b>Look Up Who They Are</b> in the alert to get their names too. For that, EVE's <b>UI Scaling</b> has to be at 100%, your screen can't be scaled, and Local has to show its compact list, without portraits. The box has to cover the names.</p>
@@ -53,7 +57,7 @@
 <h2>Sounds and notifications</h2>
 <figure><img src="img/alerts-sounds.png" width="700" height="840" alt="An alert for mining: a full hold and a destroyed crystal each have their own sound and volume, and a depleted asteroid has none"></figure>
 <p>Each alert has its own sound and volume. In <b>In-Game Threat</b>, <b>While You Play</b> and <b>While You Mine</b>, everything you tick has its own. Choose <b>No Sound</b> for what you only want to see. If you don't touch a volume, it follows the one for all alerts, and the arrow next to it takes it back to that. You can also use your own sound files. When a system is clear again or your character got away, you hear a softer sound. That's <b>Good News</b>, and you can turn it off.</p>
-<p>On KDE Plasma, Hyprland and Sway the notifications lie over the game, on the monitor and in the corner you choose. On GNOME and X11 your desktop shows them, and you need <code>notify-send</code> from the libnotify package. Sounds need PipeWire or PulseAudio.</p>
+<p>On KDE Plasma, Hyprland and Sway the notifications lie over the game, on the monitor and in the corner you choose. On GNOME and X11 your desktop shows them. For that, and for the notification of the <a href="#off">shortcut</a>, you need <code>notify-send</code> from the libnotify package. Sounds need PipeWire or PulseAudio.</p>
 </main>
 <footer>
   <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>

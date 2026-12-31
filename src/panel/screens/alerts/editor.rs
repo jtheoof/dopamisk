@@ -912,7 +912,7 @@ impl Editor {
 
     /// Tackled has its notification in the place of this one's.
     fn beside_tackled(&self, had: &[Happening], cx: &App) -> Option<Note> {
-        let on = self.shared.config(cx).alerts.tackled.on;
+        let on = self.shared.config(cx).alerts.is_tackled_on();
         (on && had.contains(&Happening::Scrambled)).then(|| {
             let says = "While Tackled shows a notification of the same, this alert shows none of \
                         its own. All else it does stays, and its sound plays instead of \
@@ -1308,6 +1308,15 @@ pub fn durations(choices: &[u32], set: u32) -> Vec<Choice<u32>> {
     all.map(|secs| Choice::new(secs, label(secs))).collect()
 }
 
+/// Over an alert's page: all of its kind are off.
+pub fn kind_off(kind: Kind, shared: &Shared, cx: &App) -> Option<AnyElement> {
+    let says = format!("{} is off: this alert does nothing for now.", kind.label());
+    // In line with what's under the bars.
+    let note = div().px(size::S8).child(Note::new(says, Tone::Negative));
+    let is_on = shared.config(cx).alerts.is_kind_on(kind);
+    (!is_on).then(|| note.into_any_element())
+}
+
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
@@ -1336,13 +1345,17 @@ impl Render for Editor {
             Step::Details => self.details(&d, narrow, window, cx),
             Step::Does => vec![self.does(&d, narrow, window, cx)],
         };
-        let parts = parts.into_iter().map(|part| div().flex_none().child(part));
+        let kind = d.kind().filter(|_| step > Step::Kind || !new);
+        let quiet = kind.and_then(|kind| kind_off(kind, &self.shared, cx));
+        let is_quiet = quiet.is_some();
+        let parts = quiet.into_iter().chain(parts);
+        let parts = parts.map(|part| div().flex_none().child(part));
         let form = div()
             .id("form")
             .size_full()
             .flex()
             .flex_col()
-            .when(says, |form| form.gap(size::SECTION_GAP))
+            .when(says || is_quiet, |form| form.gap(size::SECTION_GAP))
             .p(size::S16)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)

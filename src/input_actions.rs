@@ -52,7 +52,7 @@ pub enum InputAction {
     },
     /// Show or hide every preview window.
     TogglePreviews,
-    /// Pause or resume the threat watchers (Local and the overview).
+    /// Turn the In-Game Threat alerts off or on.
     ToggleThreats,
 }
 
@@ -178,7 +178,7 @@ pub fn run_action(
             Ok(())
         }
         InputAction::ToggleThreats => {
-            crate::local_scan::toggle_paused();
+            crate::alerts::shortcut::toggle_threats();
             Ok(())
         }
     }

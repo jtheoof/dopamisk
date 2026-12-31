@@ -19,6 +19,7 @@ use gpui_kit_assets::IconName;
 use super::model::{self, Asked, Line, Listed};
 use super::rows::{self, Drawing};
 use super::{edit, Shared};
+use crate::alerts::kind::Kind;
 use crate::config::NotificationSettings;
 use crate::eve_data;
 use crate::eve_login::Problem;
@@ -294,10 +295,10 @@ impl NotificationsView {
                 Pick::Group(group) => Some(self.kinds_open.contains(&group)),
                 Pick::Called(..) => None,
             };
-            let on = alerts.for_eve(pick).is_some();
+            let there = alerts.for_eve(pick).is_some();
             let bell = Bell {
-                on,
-                does: if on { "Edit Alert" } else { "New Alert" }.into(),
+                on: there && alerts.is_kind_on(Kind::Eve),
+                does: if there { "Edit Alert" } else { "New Alert" }.into(),
             };
             CheckItem::Line(CheckLine {
                 label: pick.label().into(),

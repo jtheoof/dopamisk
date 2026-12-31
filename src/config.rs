@@ -237,9 +237,8 @@ pub struct Config {
     /// `None` = no modifier (the bare key toggles).
     #[serde(default)]
     pub toggle_previews_modifier: Option<u16>,
-    /// Optional global hotkey that pauses and resumes both threat
-    /// watchers (Local and the grid scan) at once. The pause isn't
-    /// saved: Dopamisk starts watching.
+    /// Optional global hotkey that switches the In-Game Threat alerts off,
+    /// or on again: `kinds_off` in `[alerts]`.
     #[serde(default)]
     pub toggle_threats_key: Option<u16>,
     /// Optional modifier for `toggle_threats_key`.

@@ -60,6 +60,7 @@ use std::time::{Duration, Instant};
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use image::RgbImage;
 
+use crate::alerts::kind::Kind;
 use crate::alerts::rules::AlertSettings;
 use crate::alerts::sound;
 use crate::clock::LocalTime;
@@ -67,7 +68,7 @@ use crate::config::{Config, OverviewTab, ScanRegion, ScanSettings};
 use crate::eve_data;
 use crate::eve_settings::layout::Layout;
 use crate::notify::{self, Urgency};
-use alerts::{Alerts, Client, Samples, HOLD};
+use alerts::{Alerts, Baseline, Client, Samples, HOLD};
 use judge::Judge;
 use systems::SystemTracker;
 
@@ -95,8 +96,6 @@ const KEEP_SCANS: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How long a client's selected tab label is trusted while its line
 /// stays put (it is read to tell whether the tabs changed).
 const RELABEL: Duration = Duration::from_secs(5);
-/// How long after a pause the alerts wait for every client's frames.
-const RESUME_GRACE: Duration = Duration::from_secs(2);
 /// How long after a jump Local isn't told of: a client's count looks back
 /// for `HOLD`.
 const ARRIVING: Duration = Duration::from_secs(3);
@@ -249,6 +248,9 @@ pub struct Shared {
     grid: Mutex<ScanSettings>,
     /// The user's alerts: what's watched, and what's done about it.
     alerts: Mutex<AlertSettings>,
+    /// The panel tells of them, sooner than the file has them. It reads what
+    /// others write there.
+    told_alerts: AtomicBool,
     /// What a screen shows now: it's watched as well, without alerting.
     looking: Mutex<Vec<Watch>>,
     /// The picker's box while it is open, and for which watcher: looked at
@@ -268,9 +270,6 @@ pub struct Shared {
     capturing: AtomicBool,
     /// The desktop has no way to.
     cant_capture: AtomicBool,
-    /// Both watchers are paused (the threat toggle hotkey): nothing is
-    /// captured and the alerts' state is kept as it was.
-    paused: AtomicBool,
     /// Characters the grabber skips this round: every client in a system
     /// sees the same Local, so one of them at a time is enough.
     resting: Mutex<HashSet<String>>,
@@ -287,6 +286,56 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    fn new(config: &Config) -> Shared {
+        Shared {
+            settings: Mutex::new(config.local_scan.clone()),
+            grid: Mutex::new(config.grid_scan.clone()),
+            alerts: Mutex::new(config.alerts.clone()),
+            told_alerts: AtomicBool::new(false),
+            looking: Mutex::default(),
+            trial: Mutex::new(None),
+            status: Mutex::new(HashMap::new()),
+            grid_status: Mutex::new(HashMap::new()),
+            picked_tabs: Mutex::new(HashMap::new()),
+            set_up: Mutex::new(None),
+            snapshot: AtomicBool::new(false),
+            capturing: AtomicBool::new(false),
+            cant_capture: AtomicBool::new(false),
+            resting: Mutex::new(HashSet::new()),
+            #[cfg(unix)]
+            unnamed: who::Troubles::default(),
+            #[cfg(unix)]
+            windows: Mutex::default(),
+        }
+    }
+
+    /// Read the config again, with `load`.
+    fn reload(&self, load: impl FnOnce() -> Option<Config>) {
+        // Held while it's read, so that what's told meanwhile comes after.
+        let mut alerts = lock(&self.alerts);
+        let Some(config) = load() else {
+            return;
+        };
+        if !self.told_alerts.load(Ordering::Relaxed) {
+            *alerts = config.alerts;
+        }
+        drop(alerts);
+        *lock(&self.settings) = config.local_scan;
+        *lock(&self.grid) = config.grid_scan;
+    }
+
+    /// The alerts from now on. `by_panel`: they may not be in the file yet,
+    /// and the panel tells of every change.
+    pub fn set_alerts(&self, now: &AlertSettings, by_panel: bool) {
+        let mut alerts = lock(&self.alerts);
+        if by_panel {
+            self.told_alerts.store(true, Ordering::Relaxed);
+        }
+        if *alerts != *now {
+            *alerts = now.clone();
+        }
+    }
+
     /// The Local watcher's settings.
     pub fn settings(&self) -> ScanSettings {
         lock(&self.settings).clone()
@@ -400,16 +449,7 @@ impl Shared {
 
     /// Whether frames are wanted at all.
     fn wanted(&self) -> bool {
-        !self.paused() && (self.watching(Watch::Local) || self.watching(Watch::Grid))
-    }
-
-    /// Whether the threat toggle hotkey paused both watchers.
-    pub fn paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
-    }
-
-    pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Relaxed);
+        self.watching(Watch::Local) || self.watching(Watch::Grid)
     }
 
     /// How long a client may go without a capture while the overview is
@@ -491,45 +531,6 @@ pub fn request_snapshot() -> bool {
     }
 }
 
-/// Pause both watchers, or resume them (the threat toggle hotkey), and
-/// say so in a notification. Nothing to pause when neither is on.
-pub fn toggle_paused() {
-    let Some(shared) = SHARED.get() else {
-        return;
-    };
-    let [local, grid] = Watch::ALL.map(|w| shared.alerting(w));
-    if !shared.paused() && !local && !grid {
-        notify::send(
-            "No threat watch to pause",
-            "Make an In-Game Threat alert first.",
-            Urgency::Normal,
-        );
-        return;
-    }
-    let paused = !shared.paused();
-    shared.set_paused(paused);
-    let what = match (local, grid) {
-        (true, false) => "Local",
-        (false, true) => "Overview",
-        _ => "Local and overview",
-    };
-    if paused {
-        println!("Threat watch paused via hotkey");
-        notify::send(
-            "Threat watch paused",
-            &format!("{what} alerts are off until you press the shortcut again."),
-            Urgency::Normal,
-        );
-    } else {
-        println!("Threat watch resumed via hotkey");
-        notify::send(
-            "Threat watch resumed",
-            &format!("{what} alerts are back on."),
-            Urgency::Normal,
-        );
-    }
-}
-
 /// Whether a panel in this process shows cards.
 fn has_cards() -> bool {
     #[cfg(unix)]
@@ -594,26 +595,7 @@ pub fn tab_picture(grid: &str) -> Option<RgbImage> {
 /// Start the scanner in the background.
 pub fn spawn(config: &Config) {
     let eve_settings_dir = config.eve_settings_dir.clone();
-    let shared = Arc::new(Shared {
-        settings: Mutex::new(config.local_scan.clone()),
-        grid: Mutex::new(config.grid_scan.clone()),
-        alerts: Mutex::new(config.alerts.clone()),
-        looking: Mutex::default(),
-        trial: Mutex::new(None),
-        status: Mutex::new(HashMap::new()),
-        grid_status: Mutex::new(HashMap::new()),
-        picked_tabs: Mutex::new(HashMap::new()),
-        set_up: Mutex::new(None),
-        snapshot: AtomicBool::new(false),
-        capturing: AtomicBool::new(false),
-        cant_capture: AtomicBool::new(false),
-        paused: AtomicBool::new(false),
-        resting: Mutex::new(HashSet::new()),
-        #[cfg(unix)]
-        unnamed: who::Troubles::default(),
-        #[cfg(unix)]
-        windows: Mutex::default(),
-    });
+    let shared = Arc::new(Shared::new(config));
     let _ = SHARED.set(Arc::clone(&shared));
     std::thread::Builder::new()
         .name("local-scan".into())
@@ -727,6 +709,9 @@ struct Scanner {
     alerts: Alerts,
     grid_alerts: grid_alerts::Alerts,
     judge: Judge,
+    /// Who was there while the alerts were off isn't told of.
+    baseline: Baseline,
+    quiet: bool,
     /// Once EVE's settings are found.
     overviews: Option<flag_colours::Overviews>,
     /// How many alerts there were.
@@ -747,6 +732,8 @@ impl Scanner {
             alerts: Alerts::default(),
             grid_alerts: grid_alerts::Alerts::default(),
             judge: Judge::default(),
+            baseline: Baseline::default(),
+            quiet: false,
             overviews: None,
             #[cfg(unix)]
             told: 0,
@@ -778,16 +765,10 @@ impl Scanner {
         let mut last_check = Instant::now();
         let mut last_turn = Instant::now();
         let mut turn_gap = CAPTURE;
-        let mut was_paused = false;
-        let mut resumed: Option<Instant> = None;
         loop {
             if last_reload.elapsed() >= RELOAD {
                 last_reload = Instant::now();
-                if let Ok(config) = Config::load() {
-                    *lock(&self.shared.settings) = config.local_scan;
-                    *lock(&self.shared.grid) = config.grid_scan;
-                    *lock(&self.shared.alerts) = config.alerts;
-                }
+                self.shared.reload(|| Config::load().ok());
                 let local = self.shared.watching(Watch::Local);
                 if let Some(overviews) = self.overviews.as_mut().filter(|_| local) {
                     overviews.refresh();
@@ -797,6 +778,8 @@ impl Scanner {
                     self.who.start(&self.shared);
                 }
             }
+            let on = lock(&self.shared.alerts).is_kind_on(Kind::Threat);
+            self.quiet = self.baseline.is_taken(on, Instant::now());
             if !capture_tried && self.shared.wanted() {
                 capture_tried = true;
                 self.start_capture(tx.clone());
@@ -812,11 +795,6 @@ impl Scanner {
                 self.take_turns(&tracker);
             }
 
-            let paused = self.shared.paused();
-            if was_paused && !paused {
-                resumed = Some(Instant::now());
-            }
-            was_paused = paused;
             if last_check.elapsed() >= CHECK {
                 last_check = Instant::now();
                 for change in tracker.poll() {
@@ -831,13 +809,8 @@ impl Scanner {
                         s.system = Some(change.system.clone());
                     }
                 }
-                // While paused, and until the clients' frames are back, the
-                // clients and the alerts stay as they were: what was there
-                // before the pause doesn't alert again.
-                if !paused && resumed.is_none_or(|t| t.elapsed() >= RESUME_GRACE) {
-                    self.check(&tracker);
-                    self.check_grid(&tracker);
-                }
+                self.check(&tracker);
+                self.check_grid(&tracker);
                 self.tell_locals(&tracker);
             }
         }
@@ -1341,9 +1314,7 @@ impl Scanner {
         let Some(listener) = listener.as_ref() else {
             return;
         };
-        let is_on = !self.shared.paused()
-            && self.shared.alerting(Watch::Local)
-            && self.shared.trial(Watch::Local).is_none();
+        let is_on = self.shared.alerting(Watch::Local) && self.shared.trial(Watch::Local).is_none();
         // What was seen lately may be the last system's.
         let settled = |c: &ClientState| c.moved.is_none_or(|at| at.elapsed() > ARRIVING);
         let read = self.clients.iter().filter(|(_, c)| c.fresh() && settled(c));
@@ -1373,7 +1344,9 @@ impl Scanner {
             })
             .collect();
         clients.sort_by(|a, b| a.character.cmp(&b.character));
-        for alert in self.alerts.update(&clients, Instant::now()) {
+        let mut alerts = self.alerts.update(&clients, Instant::now());
+        alerts.retain(|_| !self.quiet);
+        for alert in alerts {
             let body = if alert.known_system {
                 format!(
                     "{} in {} ({})",
@@ -1433,7 +1406,9 @@ impl Scanner {
             })
             .collect();
         clients.sort_by(|a, b| a.character.cmp(&b.character));
-        for alert in self.grid_alerts.update(&clients, Instant::now()) {
+        let mut alerts = self.grid_alerts.update(&clients, Instant::now());
+        alerts.retain(|_| !self.quiet);
+        for alert in alerts {
             let what = match &alert.tab {
                 Some(tab) => format!("{} on {tab}", entries_label(alert.entries)),
                 None => entries_label(alert.entries),
@@ -1730,6 +1705,41 @@ mod tests {
             version,
             span: None,
         }
+    }
+
+    #[test]
+    fn what_the_panel_says_of_alerts_counts_before_the_file_has_it() {
+        let mut file = Config::build_default(1920, 1080);
+        let shared = Shared::new(&file);
+        let is_on = || lock(&shared.alerts).is_kind_on(Kind::Threat);
+        // Written without a panel, and by hand.
+        for on in [false, true] {
+            file.alerts.switch_kind(Kind::Threat, on);
+            shared.set_alerts(&file.alerts, false);
+            assert_eq!(is_on(), on);
+            shared.reload(|| Some(file.clone()));
+            assert_eq!(is_on(), on);
+        }
+        file.alerts.switch_kind(Kind::Threat, false);
+        shared.reload(|| Some(file.clone()));
+        assert!(!is_on());
+        // The file is behind the panel.
+        let mut now = file.alerts.clone();
+        now.switch_kind(Kind::Threat, true);
+        shared.set_alerts(&now, true);
+        file.local_scan.region = Some(ScanRegion {
+            x: 12,
+            y: 340,
+            width: 420,
+            height: 300,
+            client: None,
+            tab_line: None,
+        });
+        shared.reload(|| Some(file.clone()));
+        assert!(is_on());
+        assert!(shared.settings().has_region(), "the rest is read");
+        shared.reload(|| None);
+        assert!(is_on());
     }
 
     #[test]

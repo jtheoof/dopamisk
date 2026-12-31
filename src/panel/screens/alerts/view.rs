@@ -13,7 +13,7 @@ use super::editor::{
 use super::tackled_page::TackledPage;
 use super::{Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
-use crate::local_scan::{self, Watch};
+use crate::local_scan;
 use crate::panel::eve_notifications::Lacks;
 use crate::panel::kit::{
     column, columns, icons, section_room, set_text, unsaved_line, Button, ButtonRow, Checkbox,
@@ -22,7 +22,7 @@ use crate::panel::kit::{
 };
 use crate::panel::layer;
 use crate::panel::screens::sound_picker::{Kept, Picked, SoundPicker};
-use crate::panel::screens::threats::{self, model};
+use crate::panel::screens::threats::model;
 use crate::panel::screens::{intel_rows, Shared};
 use crate::panel::theme::{color, size, text, tokens};
 
@@ -459,7 +459,10 @@ impl AlertsView {
                 state.update(cx, |s, cx| act(s, rule.clone(), cx));
             }
         };
-        let quiet = off || !rule.enabled;
+        let kind = Kind::of(&rule.when);
+        let kind_off = !self.shared.config(cx).alerts.is_kind_on(kind);
+        let usable = |button| unless_off(button, kind, kind_off);
+        let quiet = off || kind_off || !rule.enabled;
         let (ink, detail) = if quiet {
             // Not as if it were disabled: it's read to switch it on.
             (t.text_secondary, t.text_secondary)
@@ -507,17 +510,17 @@ impl AlertsView {
             .children(lacking.map(|l| Note::new(l, Tone::Negative).dense()))
             .children(gone.map(|g| Note::new(g, Tone::Negative).dense()));
         let buttons = ButtonRow::new()
-            .button(
+            .button(usable(
                 Button::icon_only(("try", index), icons::TRY, format!("Try It: {sentence}"))
                     .tip("Try It")
                     .on_click(act(|s, rule, cx| s.try_rule(&rule, cx))),
-            )
-            .button(
+            ))
+            .button(usable(
                 Button::icon_only(("edit", index), icons::EDIT, format!("Edit: {sentence}"))
                     .tip("Edit")
                     .on_click(act(|s, rule, cx| s.open(Draft::change(0, rule), cx))),
-            )
-            .button(
+            ))
+            .button(usable(
                 Button::icon_only(
                     ("remove", index),
                     icons::REMOVE,
@@ -525,11 +528,15 @@ impl AlertsView {
                 )
                 .tip("Remove")
                 .on_click(act(|s, rule, cx| s.remove(rule, cx))),
-            );
+            ));
         // Ticked, it still doesn't go off.
         let said = match &rule.group {
             Some(group) if off => format!("{sentence}. Group: {group}, off"),
             _ => sentence,
+        };
+        let said = match kind_off {
+            true => format!("{said}. {}, off", kind.label()),
+            false => said,
         };
         div()
             .flex()
@@ -550,16 +557,23 @@ impl AlertsView {
     /// The one that has a page of its own.
     fn tackled(&self, window: &Window, cx: &Context<Self>) -> Div {
         let t = tokens(window, cx);
-        let settings = &self.shared.config(cx).alerts.tackled;
+        let alerts = &self.shared.config(cx).alerts;
+        let settings = &alerts.tackled;
         let sentence = settings.sentence();
         let shared = self.shared.clone();
         let act = |act: fn(&mut Alerts, &mut Context<Alerts>)| {
             let state = self.state.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| state.update(cx, act)
         };
-        let ink = match settings.on {
+        let ink = match alerts.is_tackled_on() {
             true => t.text_strong,
             false => t.text_secondary,
+        };
+        let kind_off = !alerts.is_kind_on(Kind::Threat);
+        let usable = |button| unless_off(button, Kind::Threat, kind_off);
+        let said = match kind_off {
+            false => sentence.to_string(),
+            true => format!("{sentence}. {}, off", Kind::Threat.label()),
         };
         let gone = self.state.read(cx).gone(settings.sound.as_ref());
         let says = column(size::S2)
@@ -579,21 +593,21 @@ impl AlertsView {
             )
             .children(gone.map(|g| Note::new(g, Tone::Negative).dense()));
         let buttons = ButtonRow::new()
-            .button(
+            .button(usable(
                 Button::icon_only("try-tackled", icons::TRY, "Try It: Tackled")
                     .tip("Try It")
                     .on_click(act(Alerts::try_tackled)),
-            )
-            .button(
+            ))
+            .button(usable(
                 Button::icon_only("edit-tackled", icons::EDIT, "Edit: Tackled")
                     .tip("Edit")
                     .on_click(act(Alerts::show_tackled)),
-            )
-            .button(
+            ))
+            .button(usable(
                 Button::icon_only("remove-tackled", icons::REMOVE, "Remove: Tackled")
                     .tip("Remove")
                     .on_click(act(Alerts::remove_tackled)),
-            );
+            ));
         div()
             .flex()
             .items_start()
@@ -601,7 +615,7 @@ impl AlertsView {
             .py(size::S8)
             .child(
                 Checkbox::new("tackled-on")
-                    .accessibility_label(sentence)
+                    .accessibility_label(said)
                     .checked(settings.on)
                     .on_change(move |on, _, cx| {
                         shared.edit(cx, move |c| c.alerts.tackled.on = on);
@@ -609,6 +623,25 @@ impl AlertsView {
             )
             .child(says.pt(size::S4))
             .child(div().flex_none().child(buttons))
+    }
+
+    /// Above the alerts of a kind, with a bell that switches them all.
+    fn header(&self, kind: Kind, cx: &Context<Self>) -> GroupHeader {
+        let on = self.shared.config(cx).alerts.is_kind_on(kind);
+        let label = kind.label();
+        let (says, bell, does) = match on {
+            true => (label.into(), icons::ALERTS, "Turn Off Alerts"),
+            false => (format!("{label}, off"), icons::NO_ALERTS, "Turn On Alerts"),
+        };
+        let shared = self.shared.clone();
+        let bell = Button::icon_only(("kind", kind as usize), bell, does)
+            .about(label)
+            .bare()
+            .small()
+            .on_click(move |_, _, cx| {
+                shared.edit(cx, move |c| c.alerts.switch_kind(kind, !on));
+            });
+        GroupHeader::new(says).icon(icon(kind)).switch(bell)
     }
 
     fn rules(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -627,8 +660,7 @@ impl AlertsView {
             }));
             let rows: Vec<AnyElement> = rows.collect();
             if !rows.is_empty() {
-                let head = GroupHeader::new(kind.label()).icon(icon(kind));
-                list = list.child(head).children(rows);
+                list = list.child(self.header(kind, cx)).children(rows);
             }
         }
         let groups = alerts.groups();
@@ -659,7 +691,6 @@ impl AlertsView {
         let above = [
             (!alerts.unread.is_empty())
                 .then(|| column(size::S4).children(unread).into_any_element()),
-            self.paused(cx),
             self.problem(cx),
         ];
         let above = above
@@ -695,22 +726,12 @@ impl AlertsView {
             .into_any_element()
     }
 
-    /// The hotkey paused the watch that alerts are on for.
-    fn paused(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let alerts = &self.shared.config(cx).alerts;
-        let on = Watch::ALL
-            .into_iter()
-            .any(|w| alerts.threats(w).next().is_some());
-        let paused = on && self.shared.regions.read(cx).seen.paused;
-        paused.then(|| threats::paused(&self.shared))
-    }
-
     /// What keeps alerts from working.
     fn problem(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let config = self.shared.config(cx);
         if config.alerts.rules.is_empty() {
             let state = self.state.clone();
-            let note = match config.alerts.tackled.on {
+            let note = match config.alerts.is_tackled_on() {
                 true => {
                     "Only Tackled is on: nothing else will tell you about threats, intel or chat."
                 }
@@ -755,6 +776,17 @@ impl AlertsView {
     }
 }
 
+/// A button of an alert: there's nothing to do with one whose kind is off.
+fn unless_off(button: Button, kind: Kind, off: bool) -> Button {
+    match off {
+        true => {
+            let why = format!("Turn on {} first.", kind.label());
+            button.disabled(true).tip(why)
+        }
+        false => button,
+    }
+}
+
 impl Render for AlertsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
@@ -768,7 +800,7 @@ impl Render for AlertsView {
         }
         let alerts = &self.shared.config(cx).alerts;
         let some = !alerts.rules.is_empty();
-        let all_off = some && !alerts.tackled.on && alerts.active().next().is_none();
+        let all_off = some && !alerts.is_tackled_on() && alerts.active().next().is_none();
         let removed = self.state.read(cx).removed.is_some();
         let trouble = self.state.read(cx).trouble.clone();
         let toolbar = intel_rows::toolbar()

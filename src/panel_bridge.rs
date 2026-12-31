@@ -52,6 +52,8 @@ pub enum UiRequest {
     LogInAgain(u64),
     /// Flip preview-window visibility.
     TogglePreviews,
+    /// Switch the In-Game Threat alerts off, or on again.
+    ToggleThreats,
     /// Make an alert for what a watcher sees.
     NewThreatAlert(crate::local_scan::Watch),
     /// The alert for something EVE notifies of, or a new one for it.

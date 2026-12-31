@@ -9,6 +9,7 @@
 //! - `watch` follows the game logs and the chat on a thread, for
 //!   `panel::screens::alerts`, which has the screen and does what the
 //!   rules say. Intel comes from `panel::intel`.
+//! - `shortcut`: the key that switches In-Game Threat.
 //! - `sound`: the sounds of our own, and how all are played.
 //! - `installed`: those installed on the system.
 
@@ -19,5 +20,6 @@ pub mod installed;
 pub mod kind;
 pub mod overviews;
 pub mod rules;
+pub mod shortcut;
 pub mod sound;
 pub mod watch;

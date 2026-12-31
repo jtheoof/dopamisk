@@ -1123,12 +1123,8 @@ impl Alerts {
 
     /// Have shown what the watchers see, where the screen shows it.
     fn look(&self, cx: &mut Context<Self>) {
-        let threats = |r: &Rule| matches!(&r.when, When::Threat(t) if !t.of.is_empty());
         let watches = self.watched();
-        // Whether they're paused.
-        let any =
-            matches!(self.page, Page::Rules) && self.shared.config(cx).alerts.active().any(threats);
-        let shows = self.visible && (!watches.is_empty() || any);
+        let shows = self.visible && !watches.is_empty();
         self.shared.regions.update(cx, |regions, cx| {
             regions.shown(Self::TITLE, shows.then_some(watches), cx);
         });
