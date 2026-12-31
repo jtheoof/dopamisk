@@ -4,7 +4,8 @@
 use std::ops::Deref;
 use std::rc::Rc;
 
-use gpui::{prelude::*, App, Context, Entity, Subscription};
+use futures::StreamExt as _;
+use gpui::{prelude::*, App, Context, Entity, Subscription, Task};
 
 use super::eve_notifications::{self as eve, EveNotifications};
 use super::intel::{AskedFor, Intel, News, Told};
@@ -14,6 +15,7 @@ use super::standings::Standings;
 use super::store::Store;
 use crate::alerts::engine::eve::Asked;
 use crate::config::Near;
+use crate::eve_focus;
 use crate::feed::{History, Message, Threat, LIMIT};
 use crate::intel::follow::{Heard, HISTORY};
 use crate::intel::kills::Kill;
@@ -35,6 +37,7 @@ pub struct Happened {
     store: Entity<Store>,
     intel: Entity<Intel>,
     _subs: Vec<Subscription>,
+    _flown: Task<()>,
 }
 
 /// To look at it: what changes it is here.
@@ -57,6 +60,15 @@ impl Happened {
         cx: &mut App,
     ) -> Entity<Happened> {
         cx.new(|cx| {
+            // The map may follow whoever is flown to another region.
+            let mut flown = eve_focus::listen();
+            let flown = cx.spawn(async move |h, cx| {
+                while flown.next().await.is_some() {
+                    if h.update(cx, Happened::look_again).is_err() {
+                        break;
+                    }
+                }
+            });
             let mut happened = Happened {
                 history: History::default(),
                 kills: Rc::default(),
@@ -77,6 +89,7 @@ impl Happened {
                     cx.subscribe(sources, |h, _, saw: &Saw, cx| h.saw(saw, cx)),
                     cx.subscribe(eve, |h, _, event: &eve::Event, cx| h.notified(event, cx)),
                 ],
+                _flown: flown,
             };
             happened.choose(cx);
             happened
