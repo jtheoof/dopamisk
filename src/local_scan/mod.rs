@@ -64,7 +64,6 @@ use std::time::{Duration, Instant};
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use image::RgbImage;
 
-use crate::alerts::kind::Kind;
 use crate::alerts::rules::AlertSettings;
 use crate::alerts::sound;
 use crate::clock::LocalTime;
@@ -72,7 +71,7 @@ use crate::config::{Config, OverviewTab, ScanRegion, ScanSettings};
 use crate::eve_data;
 use crate::eve_settings::layout::Layout;
 use crate::notify::{self, Urgency};
-use alerts::{Alerts, Baseline, Client, Samples, HOLD};
+use alerts::{Alerts, Client, Samples, HOLD};
 use grid_alerts::Count;
 use judge::Judge;
 use systems::SystemTracker;
@@ -771,9 +770,6 @@ struct Scanner {
     #[cfg(unix)]
     rats: Option<rats::Reader>,
     judge: Judge,
-    /// Who was there while the alerts were off isn't told of.
-    baseline: Baseline,
-    quiet: bool,
     /// Once EVE's settings are found.
     overviews: Option<flag_colours::Overviews>,
     /// How many alerts there were.
@@ -800,8 +796,6 @@ impl Scanner {
             #[cfg(unix)]
             rats: None,
             judge: Judge::default(),
-            baseline: Baseline::default(),
-            quiet: false,
             overviews: None,
             #[cfg(unix)]
             told: 0,
@@ -848,8 +842,7 @@ impl Scanner {
                     self.who.start(&self.shared);
                 }
             }
-            let on = lock(&self.shared.alerts).is_kind_on(Kind::Threat);
-            self.quiet = self.baseline.is_taken(on, Instant::now());
+            self.forget_what_is_off();
             if !capture_tried && self.shared.wanted() {
                 capture_tried = true;
                 self.start_capture(tx.clone());
@@ -1425,6 +1418,36 @@ impl Scanner {
         let _ = listener.unbounded_send(locals);
     }
 
+    /// What was seen for alerts that are off now: on again, they tell of who's
+    /// there as after a start, and not of who left meanwhile. The picker's box
+    /// turns none off.
+    fn forget_what_is_off(&mut self) {
+        if !self.shared.alerting(Watch::Local) {
+            self.alerts = Alerts::default();
+            for client in self.clients.values_mut() {
+                client.samples.clear();
+                client.last_hit = None;
+            }
+        }
+        if !self.shared.alerting(Watch::Grid) {
+            for client in self.clients.values_mut() {
+                client.grid.samples.clear();
+                client.grid.last_hit = None;
+            }
+        }
+        if !self.shared.grid_alerting(false) {
+            self.grid_alerts = grid_alerts::Alerts::default();
+        }
+        if !self.shared.grid_alerting(true) {
+            self.no_rats = grid_alerts::Alerts::default();
+            #[cfg(unix)]
+            for client in self.clients.values_mut() {
+                client.grid.read = None;
+            }
+        }
+        self.judge.forget_what_is_off(&lock(&self.shared.alerts));
+    }
+
     fn check(&mut self, tracker: &SystemTracker) {
         self.clients
             .retain(|_, c| c.last_shot.is_some_and(|t| t.elapsed() < GONE));
@@ -1443,9 +1466,7 @@ impl Scanner {
             })
             .collect();
         clients.sort_by(|a, b| a.character.cmp(&b.character));
-        let mut alerts = self.alerts.update(&clients, Instant::now());
-        alerts.retain(|_| !self.quiet);
-        for alert in alerts {
+        for alert in self.alerts.update(&clients, Instant::now()) {
             let body = if alert.known_system {
                 format!(
                     "{} in {} ({})",
@@ -1530,9 +1551,7 @@ impl Scanner {
             true => &mut self.no_rats,
             false => &mut self.grid_alerts,
         };
-        let mut alerts = alerts.update(&clients, Instant::now());
-        alerts.retain(|_| !self.quiet);
-        for alert in alerts {
+        for alert in alerts.update(&clients, Instant::now()) {
             let what = match &alert.tab {
                 Some(tab) => format!("{} on {tab}", alert.entries.words()),
                 None => alert.entries.words(),
@@ -1812,6 +1831,7 @@ fn draw_box(img: &mut RgbImage, f: &detect::Flag) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alerts::kind::Kind;
     #[cfg(unix)]
     use who::nothing::tests as written;
 
@@ -1979,6 +1999,169 @@ mod tests {
         assert!(shared.settings().has_region(), "the rest is read");
         shared.reload(|| None);
         assert!(is_on());
+    }
+
+    /// A scanner that sees one client, and how often it alerted. Its alerts only
+    /// reach the Intel window: no sound, no card.
+    #[cfg(unix)]
+    struct Seen {
+        scanner: Scanner,
+        tracker: SystemTracker,
+        alerts: AlertSettings,
+    }
+
+    #[cfg(unix)]
+    impl Seen {
+        fn new(no_rats: bool) -> Seen {
+            use crate::alerts::rules::{BuiltIn, Rule, Threat, When};
+            let when = When::Threat(Threat {
+                of: Watch::ALL.to_vec(),
+                no_rats,
+                ..Default::default()
+            });
+            let mut rule = Rule::new(when, BuiltIn::Alarm);
+            (rule.sound, rule.popup, rule.desktop) = (None, false, false);
+            rule.repeat_secs = 600;
+            let alerts = AlertSettings {
+                rules: vec![rule],
+                ..Default::default()
+            };
+            let shared = Shared::new(&Config::build_default(1920, 1080));
+            let mut seen = Seen {
+                scanner: Scanner::new(Arc::new(shared)),
+                tracker: SystemTracker::new(PathBuf::new()),
+                alerts,
+            };
+            let client = ClientState::default();
+            seen.scanner.clients.insert("Mia Hart".into(), client);
+            seen.tell();
+            seen
+        }
+
+        /// The settings are as they are now.
+        fn tell(&mut self) {
+            self.scanner.shared.set_alerts(&self.alerts, true);
+            self.scanner.forget_what_is_off();
+        }
+
+        fn off_and_on(&mut self, by_bell: bool) {
+            for on in [false, true] {
+                match by_bell {
+                    true => self.alerts.switch_kind(Kind::Threat, on),
+                    false => self.alerts.rules[0].enabled = on,
+                }
+                self.tell();
+            }
+        }
+
+        /// So many hostiles are in Local, and this is on the overview.
+        fn sees(&mut self, hostiles: u32, listed: Count) {
+            let now = Instant::now();
+            let client = self.scanner.clients.get_mut("Mia Hart").unwrap();
+            client.last_shot = Some(now);
+            client.samples.push(now, hostiles);
+            client.grid.last_shot = Some(now);
+            client.grid.tab = Some("Combat".into());
+            client.grid.samples.push(now, listed.all);
+            client.grid.read = Some(rats::Reading {
+                character: "Mia Hart".into(),
+                tab: "Combat".into(),
+                at: now,
+                count: listed,
+                is_told: true,
+            });
+        }
+
+        /// How many alerts go off now.
+        fn alerts(&mut self) -> u64 {
+            let before = self.scanner.told;
+            self.scanner.forget_what_is_off();
+            self.scanner.check_all(&self.tracker);
+            self.scanner.told - before
+        }
+    }
+
+    #[cfg(unix)]
+    const PILOT: Count = Count {
+        all: 3,
+        ships: 1,
+        rats: 2,
+    };
+
+    #[cfg(unix)]
+    #[test]
+    fn who_is_there_when_alerts_come_back_on_is_news() {
+        let _one = lock(&who::ONE_TEST);
+        let mut news = who::listen();
+        for (no_rats, by_bell) in [(false, true), (false, false), (true, true), (true, false)] {
+            let mut seen = Seen::new(no_rats);
+            seen.sees(1, PILOT);
+            assert_eq!(seen.alerts(), 2, "Local and the overview");
+            assert_eq!(seen.alerts(), 0);
+            // Within the pause of both.
+            seen.off_and_on(by_bell);
+            seen.sees(1, PILOT);
+            assert_eq!(seen.alerts(), 2, "no_rats {no_rats}, by_bell {by_bell}");
+            assert_eq!(seen.alerts(), 0);
+        }
+        let mut told_of = 0;
+        while let Ok(news) = news.try_recv() {
+            let who::News::Counted(told) = news else {
+                continue;
+            };
+            assert!(!told.grows && !told.held_back, "{told:?}");
+            told_of += 1;
+        }
+        assert_eq!(told_of, 16);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nobody_there_is_no_news_when_alerts_come_back_on() {
+        let _one = lock(&who::ONE_TEST);
+        let mut seen = Seen::new(true);
+        seen.sees(1, PILOT);
+        assert_eq!(seen.alerts(), 2);
+        seen.off_and_on(true);
+        // Before the first picture: who was seen before may have left.
+        assert_eq!(seen.alerts(), 0);
+        seen.sees(0, Count::default());
+        assert_eq!(seen.alerts(), 0);
+        // Rats alone, for an alert that leaves them out.
+        seen.off_and_on(true);
+        let (all, ships, rats) = (3, 0, 3);
+        seen.sees(0, Count { all, ships, rats });
+        assert_eq!(seen.alerts(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn who_is_there_is_told_of_once_while_alerts_stay_on() {
+        let _one = lock(&who::ONE_TEST);
+        let mut seen = Seen::new(false);
+        seen.sees(1, PILOT);
+        assert_eq!(seen.alerts(), 2);
+        // Another setting of the alert.
+        seen.alerts.rules[0].volume = Some(30);
+        seen.tell();
+        seen.sees(1, PILOT);
+        assert_eq!(seen.alerts(), 0);
+        // The picker is opened, and closed.
+        let region = ScanRegion {
+            x: 12,
+            y: 340,
+            width: 420,
+            height: 300,
+            client: None,
+            tab_line: None,
+        };
+        for watch in Watch::ALL {
+            seen.scanner.shared.set_trial(watch, Some(region));
+            seen.alerts();
+            seen.scanner.shared.set_trial(watch, None);
+            seen.sees(1, PILOT);
+            assert_eq!(seen.alerts(), 0);
+        }
     }
 
     #[test]
