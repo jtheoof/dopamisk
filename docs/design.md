@@ -847,6 +847,35 @@ the value (or the placeholder) in `text-disabled`, no focus. The
 placeholder turns from `text-secondary` to `text` under the pointer,
 to stay readable on `hover` and `pressed`.
 
+**Search in a dropdown.** A list of 10 entries or more has a search field:
+about there a dropdown starts to scroll, and it takes reading to find
+something. That goes for a dropdown, a submenu and a list of checkboxes
+alike. What counts is how many are in it when it opens, so a list of
+characters or channels has the field only for a player with many. Numbers,
+durations and dates in their order never have one.
+
+- **The field** is at the top, in the look of a long submenu's (see A long
+  submenu): about 23 px high in a dropdown and 28 in a submenu, a magnifier,
+  "Search" until something is typed. It has the
+  keyboard as soon as the list opens, and stays when the list scrolls.
+- **What's found** has each word typed at the start of one of its own, in
+  any case: "des" finds "Ships Destroyed", "ice" doesn't find "Services". The
+  part that matches is underlined, in `primary` with a little of `text`: on a
+  lit row `primary` alone is too faint in some themes. A group without a match
+  goes, name and all.
+- **The list shrinks** to what's found. The field and the list's top edge stay
+  where they are, so only its bottom moves.
+- **The keys**: the first match is lit, and Enter picks it, or ticks it in a
+  list of checkboxes. Up and Down move. Esc clears the field, then closes the
+  list.
+- **Other words players use** find an entry too: "rats" finds "NPC Kills".
+  One to three an entry, where its own name isn't what they'd type. They
+  aren't shown.
+- **Nothing found**: "Nothing matches." in `text-secondary`.
+
+Set Destination's field came first and still differs: it says "Filter", finds
+a word's middle too, and lights a match only when it's the only one.
+
 **Button.** 32 px high, 1 px `border-control`, `control-fill`, label in
 `text`, an optional icon left of the label. The bottom-right corner is cut
 like the dropdown. Primary (one per dialog at most): 1 px
