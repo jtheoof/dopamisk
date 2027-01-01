@@ -69,6 +69,8 @@ pub struct Lines {
     /// The systems they link, each pair once.
     pub links: Vec<(usize, usize)>,
     pub lines: Vec<Line>,
+    /// The nodes each of them is between, in its order.
+    pub ends: Vec<(usize, usize)>,
     /// Those with only one end on the chart: a piece towards the other, as a
     /// gate out of a region has.
     pub stubs: Vec<Stub>,
@@ -92,7 +94,14 @@ impl Lines {
         };
         for &(a, b) in links {
             match (chart.node(a), chart.node(b)) {
-                (Some(a), Some(b)) => lines.lines.push(around(chart, a, b)),
+                (Some(a), Some(b)) => {
+                    let (a, b) = match chart.nodes[a].at <= chart.nodes[b].at {
+                        true => (a, b),
+                        false => (b, a),
+                    };
+                    lines.lines.push(around(chart, a, b));
+                    lines.ends.push((a, b));
+                }
                 (Some(inside), None) => lines.stubs.push(stub(data, inside, a, b)),
                 (None, Some(inside)) => lines.stubs.push(stub(data, inside, b, a)),
                 (None, None) => {}
@@ -103,11 +112,10 @@ impl Lines {
 }
 
 /// The line between two nodes with the first bend that's clear of all others,
-/// or the one that's the furthest from them.
+/// or the one that's the furthest from them. `a` is the one further left, or
+/// up, whichever end is told first.
 fn around(chart: &Chart, a: usize, b: usize) -> Line {
     let (from, to) = (chart.nodes[a].at, chart.nodes[b].at);
-    // Up first, whichever end is told first.
-    let (from, to) = if from <= to { (from, to) } else { (to, from) };
     let far = (to.0 - from.0).hypot(to.1 - from.1);
     let middle = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
     let others = chart.nodes.iter().enumerate();
@@ -151,6 +159,8 @@ mod tests {
             ends.reverse();
         }
         assert_eq!(ends, [place(link.0), place(link.1)]);
+        let (a, b) = lines.ends[0];
+        assert_eq!((line.a, line.b), (catch.nodes[a].at, catch.nodes[b].at));
         let others = catch.nodes.iter().map(|n| n.at);
         let others: Vec<XY> = others.filter(|p| *p != line.a && *p != line.b).collect();
         assert_eq!(lines.from(link.0).collect::<Vec<_>>(), [link.1]);

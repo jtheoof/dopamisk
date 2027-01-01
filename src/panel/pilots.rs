@@ -27,7 +27,9 @@ const RETRY: Duration = Duration::from_secs(60);
 const UNASKED: usize = 8;
 const ASKED: usize = 20;
 /// The most pictures kept: past that, the oldest of those that aren't shown
-/// go, down to half. One of 32 pixels a side is 4 KB.
+/// go, down to half. One of 32 pixels a side is 4 KB. The largest are the logos on
+/// the map, up to 144 pixels on a screen at 200%: 140 KB for all three sizes of
+/// one, and there are some 150 holders in New Eden.
 const PICTURES: usize = 2000;
 
 struct Answer<T> {
@@ -99,6 +101,8 @@ pub enum Viewer {
     MapFaces,
     /// What's mined at the sites there.
     MapOres,
+    /// The logos of who holds the systems there.
+    MapHolders,
     /// Theirs on the way to what a notification is about.
     NotificationFaces,
     /// Whose holds are nearly full, what they fly and what's in them.

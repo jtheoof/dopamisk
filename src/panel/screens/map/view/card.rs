@@ -41,6 +41,7 @@ use crate::panel::theme::{color, size, text, GONE};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
+use crate::scanner::thousands;
 
 /// The most sites to mine in the card: a website could list any number.
 const SITES: usize = 40;
@@ -63,6 +64,11 @@ const ASIDE: gpui::Pixels = size::S16;
 
 /// What's known of a system: words for it, its icon on the map, and what.
 type Fact = (&'static str, Option<Own>, String);
+
+/// The facts a filter of the map counts.
+const JUMPS: &str = "Jumps, Last Hour";
+const SHIPS: &str = "Ships Destroyed";
+const NPCS: &str = "NPC Kills";
 
 /// All the intel of the system picked: what's there now, and what was.
 pub(super) struct Details {
@@ -304,10 +310,13 @@ impl MapView {
         }
         if let Some(activity) = &map.status.activity {
             let a = activity.get(&system).copied().unwrap_or_default();
-            facts.push(("Jumps, Last Hour", a.jumps.to_string()));
-            facts.push(("Ships Destroyed", a.ships.to_string()));
-            facts.push(("Pods Destroyed", a.pods.to_string()));
-            facts.push(("NPC Kills", a.npc_kills.to_string()));
+            let counts = [
+                (JUMPS, a.jumps),
+                (SHIPS, a.ships),
+                ("Pods Destroyed", a.pods),
+                (NPCS, a.npc_kills),
+            ];
+            facts.extend(counts.map(|(label, n)| (label, thousands(n.into()))));
         }
         let mut facts: Vec<Fact> = (facts.into_iter())
             .map(|(label, said)| (label, None, said))
@@ -404,7 +413,8 @@ impl MapView {
         };
         let ships = map.settings.ships_around
             && (map.intel.get(&card.system)).is_some_and(|i| !i.ships.is_empty());
-        let around = canvas::clearance(gap, ships);
+        let r = map.radius_of(card.system, gap);
+        let around = canvas::clearance(r, gap, ships);
         let system = (
             (at.0 - around, at.1 - around),
             (at.0 + around, at.1 + around),
@@ -502,7 +512,8 @@ impl MapView {
         let settle = asked.unwrap_or(other && seen);
         let ships = map.settings.ships_around
             && (map.intel.get(&picked)).is_some_and(|i| !i.ships.is_empty());
-        let aside = canvas::aside(gap, ships);
+        let r = map.radius_of(picked, gap);
+        let aside = canvas::aside(r, gap, ships);
         let wide = self.card_wide(picked, cx);
         // One with a pilot's ship is no wider than what the list leaves,
         // nor narrower than any other.
@@ -603,7 +614,7 @@ impl MapView {
             return Some(card(found));
         }
         if settle && !glides {
-            let reach = canvas::clearance(gap, ships);
+            let reach = canvas::clearance(r, gap, ships);
             let go = |high: f32| make_room(at, aside, (wide, high), reach, &room(&off));
             if let Some((to, found)) = heights.clone().find_map(go) {
                 camera.centre.0 += (at.0 - to.0) / camera.scale;
@@ -746,11 +757,27 @@ impl MapView {
         // Alone in its process, the map has no Assets.
         let alone = self.state.read(cx).shared.status.read(cx).one_window;
         let id = self.state.read(cx).data.systems[system].id;
+        // What the map's filter counts.
+        let counted = match self.state.read(cx).mode {
+            Mode::Jumps => Some(JUMPS),
+            Mode::Kills => Some(SHIPS),
+            Mode::NpcKills => Some(NPCS),
+            _ => None,
+        };
         let facts = self
             .facts(system, cx)
             .into_iter()
             .map(|(label, own, value)| {
+                let chosen = Some(label) == counted;
+                let value = match chosen {
+                    true if !label.ends_with("Last Hour") => format!("{value} in the last hour"),
+                    _ => value,
+                };
                 div()
+                    // The fill goes past the text, which stays in line.
+                    .mx(-size::S4)
+                    .px(size::S4)
+                    .when(chosen, |row| row.bg(color(t.selected)))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -759,7 +786,7 @@ impl MapView {
                     .child(
                         div()
                             .flex_none()
-                            .text_color(color(t.text_secondary))
+                            .text_color(color(if chosen { t.text } else { t.text_secondary }))
                             .child(label),
                     )
                     .child(

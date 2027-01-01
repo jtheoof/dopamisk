@@ -52,7 +52,7 @@ use crate::intel::wormholes::Wormhole;
 use crate::map::about::About;
 use crate::map::bridges::{Line, Lines};
 use crate::map::chart::{Camera, Chart, Kind};
-use crate::map::colors::{Hollow, Inputs, Mode, Painted};
+use crate::map::colors::{Inputs, Mode, Painted};
 use crate::map::intel::{self, Layer};
 use crate::map::jump_range::{self, Ship};
 use crate::map::mining::Sites;
@@ -476,11 +476,7 @@ impl Screen for Map {
             sites: shared.mining.read(cx).sites.clone(),
             prices: Arc::default(),
             prices_next: Some(0),
-            painted: Rc::new(Painted {
-                systems: Vec::new(),
-                legend: Vec::new(),
-                hollow: Hollow::default(),
-            }),
+            painted: Rc::default(),
             reported: Rc::default(),
             said: Rc::default(),
             sights: Rc::default(),
@@ -1818,6 +1814,11 @@ impl Map {
             });
         })
         .detach();
+    }
+
+    /// A system's radius at this zoom.
+    fn radius_of(&self, system: usize, gap: f32) -> f32 {
+        canvas::radius_of(&self.painted, system, gap)
     }
 
     /// Whether what's coloured by isn't known yet.

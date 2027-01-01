@@ -159,6 +159,46 @@ fn lines(there: &[&Found], data: &Universe, types: &Types, who: &Standings) -> V
     who.chain(rest).chain(no_visual).chain(lost).collect()
 }
 
+/// A line of no more characters than `most`: of a list as many as fit, and
+/// how many more there are ("+4"). With `all`, and when it's no list of who or
+/// what is there, it goes on in the next line instead.
+pub fn fit(line: &str, most: usize, all: bool) -> Vec<String> {
+    let long = |line: &str| line.chars().count() > most;
+    if !long(line) {
+        return vec![line.to_string()];
+    }
+    if all || line.ends_with(" lost") {
+        let mut lines = vec![String::new()];
+        for word in line.split_inclusive(", ") {
+            let last = lines.last_mut().expect("there's always one");
+            if !last.is_empty() && long(&format!("{last}{}", word.trim_end())) {
+                lines.push(word.to_string());
+            } else {
+                last.push_str(word);
+            }
+        }
+        return lines.iter().map(|l| l.trim_end().to_string()).collect();
+    }
+    let number = |said: &str| said.parse::<usize>().ok();
+    let more = line.rsplit_once(" +");
+    let more = more.and_then(|(list, n)| Some((list, number(n)?)));
+    let (list, more) = more.unwrap_or((line, 0));
+    let items: Vec<&str> = list.split(", ").collect();
+    let count = |item: &&str| item.split_once(" × ").and_then(|(n, _)| number(n));
+    let with = |shown: usize| {
+        let rest = items[shown..].iter().map(|item| count(item).unwrap_or(1));
+        let more = more + rest.sum::<usize>();
+        let list = items[..shown].join(", ");
+        match more {
+            0 => list,
+            more => format!("{list} +{more}"),
+        }
+    };
+    // The first is there, however long.
+    let shown = (1..=items.len()).rev().find(|&n| !long(&with(n)));
+    vec![with(shown.unwrap_or(1))]
+}
+
 /// What's said of a friend, or of their ship, in a list.
 pub fn friendly(name: &str, is_friend: bool) -> String {
     match is_friend {
@@ -378,5 +418,24 @@ mod tests {
         assert_eq!(ages, [New, New, Recent, Recent, Old, Old]);
         // A clock a little behind.
         assert_eq!(intel.age(990), New);
+    }
+
+    #[test]
+    fn a_long_list_says_how_many_more_there_are() {
+        let ships = "Loki, Sabre, Drake, Tengu, Ishtar, Heron, Stiletto, Hulk, Orca, Skiff";
+        let cut = fit(ships, 40, false);
+        assert_eq!(cut, ["Loki, Sabre, Drake, Tengu, Ishtar +5"]);
+        // Of the same ship they all count, and so do those not named.
+        let of_one = "Loki, 3 × Sabre, 4 × Stiletto, 2 × Ishtar";
+        assert_eq!(fit(of_one, 30, false), ["Loki, 3 × Sabre +6"]);
+        let pilots = "Rook Mockup, Vex Placeholder, Odo Example +6";
+        assert_eq!(fit(pilots, 40, false), ["Rook Mockup, Vex Placeholder +7"]);
+        // Pointed at, all of them, over more lines.
+        let all = fit(ships, 40, true);
+        assert!(all.len() == 2 && all.iter().all(|line| line.chars().count() <= 40));
+        assert_eq!(all.join(" "), ships);
+        assert_eq!(fit("Loki, Sabre", 40, false), ["Loki, Sabre"]);
+        let lost = "Stiletto, Retribution, Hyperion, and 2 more lost";
+        assert_eq!(fit(lost, 40, false).join(" "), lost);
     }
 }

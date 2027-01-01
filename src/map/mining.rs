@@ -1,7 +1,7 @@
 //! The map's Mining colours: where there's something to mine, where all is
 //! mined out, and what's said of it by a system's name.
 
-use super::colors::{Hollow, Note, Painted, AVAILABLE, MINED};
+use super::colors::{Hollow, Inside, Note, Painted, AVAILABLE, MINED};
 use crate::clock::ago;
 use crate::eve_data;
 use crate::mining::book::{Back, Now, Site, Source};
@@ -33,7 +33,8 @@ enum Has {
     Available,
 }
 
-fn has(sites: &[Site], filter: Filter) -> Option<Has> {
+/// And how many are like that.
+fn has(sites: &[Site], filter: Filter) -> Option<(Has, u32)> {
     // What the player's own scan didn't have says nothing of the rest.
     let there = |s: &&Site| !matches!(s.now, Now::Missing(_));
     let sites = sites.iter().filter(|s| filter.takes(s.kind));
@@ -43,31 +44,37 @@ fn has(sites: &[Site], filter: Filter) -> Option<Has> {
         Now::There => Has::Maybe,
         _ => Has::Mined,
     });
-    has.max()
+    has.fold(None, |best, has| match best {
+        Some((best, n)) if best == has => Some((best, n + 1)),
+        Some((best, n)) if best > has => Some((best, n)),
+        _ => Some((has, 1)),
+    })
 }
 
 /// The colours of all `systems`, and the legend of those `shown`.
 pub fn paint(sites: &Sites, filter: Filter, systems: usize, shown: &[usize]) -> Painted {
     let mut painted = Painted {
         systems: vec![None; systems],
+        inside: vec![None; systems],
         legend: Vec::new(),
         hollow: Hollow::default(),
     };
     let mut hollow = HashSet::new();
     for (&system, sites) in sites {
-        let Some(has) = has(sites, filter).filter(|_| system < systems) else {
+        let Some((has, n)) = has(sites, filter).filter(|_| system < systems) else {
             continue;
         };
         painted.systems[system] = Some(match has {
             Has::Mined => MINED,
             Has::Available | Has::Maybe => AVAILABLE,
         });
+        painted.inside[system] = Some(Inside::Count(n));
         if has == Has::Maybe {
             hollow.insert(system);
         }
     }
     let count = |has: Has| {
-        let of = |system: &&usize| self::has(sites.get(system)?, filter);
+        let of = |system: &&usize| Some(self::has(sites.get(system)?, filter)?.0);
         shown.iter().filter(|s| of(s) == Some(has)).count()
     };
     for (ink, label, n) in [

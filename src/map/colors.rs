@@ -6,6 +6,7 @@ use super::mining::{self, Sites};
 use super::status::{Activity, Holder, Status};
 use crate::eve_data::universe::Universe;
 use crate::mining::settings::Filter;
+use crate::scanner::thousands;
 use std::collections::{HashMap, HashSet};
 
 /// What systems are coloured by.
@@ -67,6 +68,13 @@ impl Mode {
         Mode::ALL.into_iter().find(|m| m.key() == key)
     }
 
+    /// Whether what's in a system's circle needs a line that says what it
+    /// is. The sites of Mining have their names.
+    pub fn says_inside(self) -> bool {
+        use Mode::*;
+        !matches!(self, Security | JumpRange | Mining)
+    }
+
     /// Whether EVE has to be asked for it.
     pub fn needs_status(self) -> bool {
         !matches!(
@@ -89,6 +97,16 @@ impl Mode {
 /// orange, measured on its map for up to 64 jumps. The last is ours, for
 /// what's busier than that (docs/design.md).
 const BUSY: [u32; 5] = [0xEDBE31, 0xEFAF2D, 0xEC9C26, 0xEF831F, 0xE8691A];
+
+/// A number's, on any of these: whichever is read better.
+pub const INKS: [u32; 2] = [0x000000, 0xFFFFFF];
+
+/// All that a number is ever on.
+#[cfg(test)]
+pub fn filled() -> impl Iterator<Item = u32> {
+    BUSY.into_iter().chain(HOT).chain([AVAILABLE, MINED])
+}
+
 /// Hostiles, each brighter than the last, so it reads without telling hues
 /// apart.
 const HOT: [u32; 5] = [0x8A2A2A, 0xBF3B2B, 0xE8622C, 0xF79A3E, 0xFFE08A];
@@ -159,10 +177,41 @@ pub struct Inputs<'a> {
     pub pictured: &'a [u32],
 }
 
+/// What's in a system's circle, once that's big enough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inside {
+    Count(u32),
+    /// Its logo.
+    Holder(Holder),
+}
+
+/// A number in a circle, the first of these that `fits`: whole, in thousands
+/// with a decimal, or without.
+pub fn short_count(n: u32, fits: impl Fn(&str) -> bool) -> String {
+    let rounded = format!("{}k", (n + 500) / 1000);
+    let whole = (n < 10_000).then(|| n.to_string());
+    let decimal = (1000..9950).contains(&n).then(|| {
+        let tenths = (n + 50) / 100;
+        format!("{}.{}k", tenths / 10, tenths % 10)
+    });
+    let found = whole
+        .iter()
+        .chain(&decimal)
+        .find(|said| fits(said))
+        .cloned();
+    match whole {
+        Some(whole) if n < 1000 => whole,
+        _ => found.unwrap_or(rounded),
+    }
+}
+
 /// The colours of one mode, worked out once for all systems.
+#[derive(Default)]
 pub struct Painted {
     /// By the system's index; None when there's nothing to show.
     pub systems: Vec<Option<u32>>,
+    /// The same of what's in their circles; empty for a mode without.
+    pub inside: Vec<Option<Inside>>,
     pub legend: Vec<(u32, String)>,
     pub hollow: Hollow,
 }
@@ -181,9 +230,11 @@ impl Painted {
         let all = 0..inputs.data.systems.len();
         if let Some((count, from, colors)) = mode.scale() {
             let activity = inputs.status.activity.as_ref();
-            let color = |i: usize| step(&from, &colors, count(activity?.get(&i)?));
+            let there = |i: usize| Some(count(activity?.get(&i)?)).filter(|&n| n > 0);
+            let color = |i: usize| step(&from, &colors, there(i)?);
             return Painted {
-                systems: all.map(color).collect(),
+                systems: all.clone().map(color).collect(),
+                inside: all.map(|i| there(i).map(Inside::Count)).collect(),
                 legend: activity.map_or(Vec::new(), |_| steps(&from, &colors)),
                 hollow: Hollow::default(),
             };
@@ -194,13 +245,20 @@ impl Painted {
         };
         let present: HashSet<i32> = shown.iter().map(tenths).collect();
         match mode {
-            Mode::Hostiles => Painted {
-                systems: all
-                    .map(|i| step(&HOSTILES, &HOT, inputs.intel.get(&i)?.danger))
-                    .collect(),
-                legend: steps(&HOSTILES, &HOT),
-                hollow: Hollow::default(),
-            },
+            Mode::Hostiles => {
+                let of = |i: usize| inputs.intel.get(&i);
+                // A camp or a spike is as bad as more of them, but the
+                // number is of those somebody saw.
+                let seen = |i: usize| Some(of(i)?.crowd.hostiles).filter(|&n| n > 0);
+                Painted {
+                    systems: (all.clone())
+                        .map(|i| step(&HOSTILES, &HOT, of(i)?.danger))
+                        .collect(),
+                    inside: all.map(|i| seen(i).map(Inside::Count)).collect(),
+                    legend: steps(&HOSTILES, &HOT),
+                    hollow: Hollow::default(),
+                }
+            }
             Mode::Sovereignty => sovereignty(inputs.status, all.len(), shown),
             Mode::Mining => mining::paint(inputs.sites, inputs.filter, all.len(), shown),
             Mode::JumpRange => {
@@ -219,7 +277,7 @@ impl Painted {
                 Painted {
                     systems: all.map(color).collect(),
                     legend,
-                    hollow: Hollow::default(),
+                    ..Painted::default()
                 }
             }
             _ => Painted {
@@ -233,9 +291,14 @@ impl Painted {
                     .map(|tenths| tenths as f32 / 10.0)
                     .map(|s| (security_color(s), format!("{s:.1}")))
                     .collect(),
-                hollow: Hollow::default(),
+                ..Painted::default()
             },
         }
+    }
+
+    /// What's in the circle of a system.
+    pub fn inside(&self, system: usize) -> Option<Inside> {
+        self.inside.get(system).copied().flatten()
     }
 }
 
@@ -278,11 +341,16 @@ pub fn notes(mode: Mode, inputs: &Inputs, system: usize, all: bool, now: i64) ->
         let say = |s: &Vec<_>| say(s, inputs.filter, inputs.pictured, now);
         return sites.map_or(Vec::new(), say);
     }
-    let note = note(mode, inputs, system).map(Note::quiet);
+    // What a number or a logo in the circle is.
+    let full = all && mode.says_inside();
+    let note = note(mode, inputs, system, all).map(|text| Note {
+        stands_out: full,
+        ..Note::quiet(text)
+    });
     note.into_iter().collect()
 }
 
-fn note(mode: Mode, inputs: &Inputs, system: usize) -> Option<String> {
+fn note(mode: Mode, inputs: &Inputs, system: usize, all: bool) -> Option<String> {
     if let Some((count, ..)) = mode.scale() {
         let n = inputs
             .status
@@ -290,6 +358,10 @@ fn note(mode: Mode, inputs: &Inputs, system: usize) -> Option<String> {
             .as_ref()?
             .get(&system)
             .map_or(0, count);
+        // The number is in its circle.
+        if n == 0 || !all {
+            return None;
+        }
         let what = match mode {
             Mode::Jumps => "jump",
             Mode::NpcKills => "NPC kill",
@@ -301,12 +373,17 @@ fn note(mode: Mode, inputs: &Inputs, system: usize) -> Option<String> {
         } else {
             ""
         };
-        return (n > 0).then(|| format!("{n} {what}{s}{lost}"));
+        let n = thousands(n.into());
+        return Some(format!("{n} {what}{s}{lost} in the last hour"));
     }
     match mode {
         Mode::Sovereignty => {
             let holder = inputs.status.holders.as_ref()?.get(&system)?;
-            inputs.status.names.get(holder).cloned()
+            let name = inputs.status.names.get(holder)?;
+            Some(match all {
+                true => format!("Sovereignty: {name}"),
+                false => name.clone(),
+            })
         }
         Mode::JumpRange => {
             let far = inputs.reach?.1.get(&system)?;
@@ -331,8 +408,7 @@ fn sovereignty(status: &Status, systems: usize, shown: &[usize]) -> Painted {
     let Some(holders) = &status.holders else {
         return Painted {
             systems: vec![None; systems],
-            legend: Vec::new(),
-            hollow: Hollow::default(),
+            ..Painted::default()
         };
     };
     let mut held: HashMap<Holder, usize> = HashMap::new();
@@ -353,6 +429,9 @@ fn sovereignty(status: &Status, systems: usize, shown: &[usize]) -> Painted {
         legend: legend.collect(),
         systems: (0..systems)
             .map(|i| holders.get(&i).map(|&h| holder_color(h)))
+            .collect(),
+        inside: (0..systems)
+            .map(|i| holders.get(&i).map(|&h| Inside::Holder(h)))
             .collect(),
         hollow: Hollow::default(),
     }
@@ -472,11 +551,28 @@ mod tests {
             filter: Filter::All,
             pictured: &[],
         };
-        let said = |system| note(Mode::Jumps, &inputs, system);
-        assert_eq!((said(0), said(1)), (None, Some("9 jumps".into())));
+        let said = |system| note(Mode::Jumps, &inputs, system, true);
+        let nine = Some("9 jumps in the last hour".into());
+        assert_eq!((said(0), said(1)), (None, nine));
+        assert!(said(3).unwrap().starts_with("5,000 jumps"));
+        // Its circle has the number.
+        assert_eq!(note(Mode::Jumps, &inputs, 1, false), None);
+        let inside = |system| painted.inside(system);
+        assert_eq!((inside(0), inside(1)), (None, Some(Inside::Count(9))));
         // Nothing to explain before EVE answered.
         let unknown = paint(Mode::Jumps, &Status::default(), &[]);
         assert!(unknown.legend.is_empty() && unknown.systems.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_number_is_as_long_as_its_circle_has_room_for() {
+        let said = |n, most: usize| short_count(n, |said| said.len() <= most);
+        let of = |most| [7, 612, 1284, 9870, 12_840].map(|n| said(n, most));
+        assert_eq!(of(4), ["7", "612", "1284", "9870", "13k"]);
+        assert_eq!(of(3), ["7", "612", "1k", "10k", "13k"]);
+        // Never one that isn't there, nor "10.0k".
+        assert_eq!((said(612, 1), said(9960, 3)), ("612".into(), "10k".into()));
+        assert_eq!(short_count(1284, |said| said.contains('.')), "1.3k");
     }
 
     #[test]
@@ -507,8 +603,9 @@ mod tests {
             filter: Filter::All,
             pictured: &[],
         };
-        let said = |system| note(Mode::Kills, &inputs, system);
-        assert_eq!((said(0), said(1)), (None, Some("1 ship destroyed".into())));
+        let said = |system| note(Mode::Kills, &inputs, system, true);
+        let one = Some("1 ship destroyed in the last hour".into());
+        assert_eq!((said(0), said(1)), (None, one));
     }
 
     #[test]
@@ -566,10 +663,12 @@ mod tests {
             lines: vec![],
             ships: vec![],
         };
+        let mut camp = intel(4);
+        camp.crowd.hostiles = 1;
         let inputs = Inputs {
             data: crate::eve_data::universe(),
             status: &Status::default(),
-            intel: &[(0, intel(0)), (1, intel(1)), (2, intel(30))].into(),
+            intel: &[(0, intel(0)), (1, camp), (2, intel(30))].into(),
             reach: None,
             sites: &Sites::new(),
             filter: Filter::All,
@@ -578,8 +677,11 @@ mod tests {
         let painted = Painted::new(Mode::Hostiles, &inputs, &[]);
         assert_eq!(
             painted.systems[..4],
-            [None, Some(HOT[0]), Some(HOT[4]), None]
+            [None, Some(HOT[2]), Some(HOT[4]), None]
         );
+        // A spike that nobody counted has no number.
+        let inside = [0, 1, 2].map(|system| painted.inside(system));
+        assert_eq!(inside, [None, Some(Inside::Count(1)), None]);
         let legend: Vec<&str> = painted.legend.iter().map(|l| l.1.as_str()).collect();
         assert_eq!(legend, ["1", "2", "3–4", "5–9", "10+"]);
     }
@@ -600,9 +702,9 @@ mod tests {
         };
         let painted = Painted::new(Mode::JumpRange, &inputs, &[]);
         assert_eq!(painted.systems[from], Some(START));
-        assert_eq!(note(Mode::JumpRange, &inputs, from), None);
+        assert_eq!(note(Mode::JumpRange, &inputs, from, false), None);
         let (near, far) = reach.iter().next().unwrap();
-        let said = note(Mode::JumpRange, &inputs, *near).unwrap();
+        let said = note(Mode::JumpRange, &inputs, *near, false).unwrap();
         assert_eq!(said, format!("{far:.2} ly"));
         let green = painted
             .systems
