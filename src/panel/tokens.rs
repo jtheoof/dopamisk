@@ -519,6 +519,15 @@ impl Tokens {
         ]
     }
 
+    /// The letters a search found, on any row of a list: `primary` with as
+    /// little of `text` as it takes to read them.
+    pub fn found(&self) -> Rgb {
+        let rows = [self.surface_menu, self.hover, self.selected_item];
+        let found = |step: u8| self.primary.mix(self.text, f32::from(step) * 0.15);
+        let reads = |ink: &Rgb| rows.iter().all(|row| ink.contrast(*row) >= 4.5);
+        (1..=6).map(found).find(reads).unwrap_or(self.text)
+    }
+
     /// `strength`: how much there is of `primary` in what's lit.
     fn mixed(seeds: &Seeds, background: Rgb, strength: f32) -> Tokens {
         let primary = seeds.primary;
@@ -711,6 +720,14 @@ mod tests {
         need(("text_secondary", t.text_secondary), &plain);
         // Names and links.
         need(("primary", t.primary), &plain);
+        // What a search found, in a list: on its rows too.
+        let rows = [
+            ("surface_popup", t.surface_popup),
+            ("surface_menu", t.surface_menu),
+            ("hover", t.hover),
+            ("selected_item", t.selected_item),
+        ];
+        need(("found", t.found()), &rows);
         // Statuses are words in colour.
         need(("positive", t.positive), &plain);
         need(("negative", t.negative), &plain);

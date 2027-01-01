@@ -68,6 +68,7 @@ type Fact = (&'static str, Option<Own>, String);
 /// The facts a filter of the map counts.
 const JUMPS: &str = "Jumps, Last Hour";
 const SHIPS: &str = "Ships Destroyed";
+const PODS: &str = "Pods Destroyed";
 const NPCS: &str = "NPC Kills";
 
 /// All the intel of the system picked: what's there now, and what was.
@@ -313,7 +314,7 @@ impl MapView {
             let counts = [
                 (JUMPS, a.jumps),
                 (SHIPS, a.ships),
-                ("Pods Destroyed", a.pods),
+                (PODS, a.pods),
                 (NPCS, a.npc_kills),
             ];
             facts.extend(counts.map(|(label, n)| (label, thousands(n.into()))));
@@ -761,6 +762,7 @@ impl MapView {
         let counted = match self.state.read(cx).mode {
             Mode::Jumps => Some(JUMPS),
             Mode::Kills => Some(SHIPS),
+            Mode::Pods => Some(PODS),
             Mode::NpcKills => Some(NPCS),
             _ => None,
         };

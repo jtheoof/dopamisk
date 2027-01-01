@@ -50,6 +50,9 @@ if os.environ.get("THEME") == "notifications":
 pilots = None
 if os.environ.get("THEME") == "scanner":
     import local as pilots
+held = None
+if os.environ.get("THEME") == "sovereignty":
+    import sovereignty as held
 projects = None
 if os.environ.get("THEME") == "opportunities":
     import opportunities as projects
@@ -103,6 +106,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return s.out(200, said)
         if pilots and (said := pilots.get(p)) is not None:
             return s.out(200, said)
+        if held and (said := held.get(p)) is not None:
+            return s.out(200, said)
         if p[-1] == "ship":
             return s.out(200, dict(ship_item_id=1, ship_name="Example", ship_type_id=SHIP[p[-2]]))
         s.out(404, dict(error="not here"))
@@ -115,6 +120,8 @@ class H(http.server.BaseHTTPRequestHandler):
             said = pilots.post(s.path.split("?")[0].rstrip("/"), json.loads(d))
             if said is not None:
                 return s.out(200, said)
+        if held and s.path.split("?")[0].rstrip("/").endswith("/names"):
+            return s.out(200, held.names(json.loads(d)))
         told = projects and projects.post(s.path.split("?")[0].rstrip("/"), d)
         if told:
             return s.out(200, told)

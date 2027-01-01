@@ -52,10 +52,10 @@ title() {
     swaymsg -t get_tree | jq -r --arg t "$1" '
         [recurse(.nodes[], .floating_nodes[]) | select(.app_id and (.name // "" | contains($t)))][0].name'
 }
-click() { # X Y TITLE
+click() { # X Y TITLE, and how far to turn the wheel there instead
     local at
     at=$(rect "$3")
-    echo "$(($1 + ${at%%,*})) $(($2 + $(cut -d, -f2 <<<"$at" | cut -d' ' -f1)))" >>/box/clicks
+    echo "$(($1 + ${at%%,*})) $(($2 + $(cut -d, -f2 <<<"$at" | cut -d' ' -f1))) ${4:-}" >>/box/clicks
     sleep .7
 }
 size() { # TITLE WIDTH HEIGHT
@@ -80,6 +80,20 @@ panel() {
     sleep 4
     size Dopamisk 300 560
     swaymsg '[title="^Dopamisk$"] move position 1600 500' >/dev/null
+}
+
+# The clients, the main on top of the others.
+clients=()
+log_in() {
+    local who scene=3
+    for who in "Mira Testpilot" "Cleo Sample" "Bram Testpilot" "Ana Prime"; do
+        python3 -I /kit/client.py "$who" "/seed/scene-$scene.png" >/dev/null 2>&1 &
+        clients+=($!)
+        scene=$((scene - 1))
+        sleep 1.5
+        swaymsg "[title=\"^EVE - $who$\"] move position 0 0" >/dev/null
+    done
+    swaymsg '[title="^EVE - Ana Prime$"] focus' >/dev/null
 }
 
 if [ "${THEME:-}" = notifications ]; then
@@ -141,6 +155,8 @@ if [ "${THEME:-}" = contracts ]; then
     exit
 fi
 if [ "${THEME:-}" = wormholes ]; then
+    # The map shows where those in the game are.
+    log_in
     panel
     open 78 Map
     size "$W" 1200 760
@@ -152,15 +168,29 @@ if [ "${THEME:-}" = wormholes ]; then
     exit
 fi
 if [ "${THEME:-}" = rows ]; then
+    log_in
     panel
     open 78 Map
     size "$W" 1200 760
     click 194 66 "$W"
     # A row per jump. Off the button: the one under the pointer is lit.
-    click 710 106 "$W"
+    click 730 106 "$W"
     click 600 66 "$W"
     sleep 8
     shot map-rows "$W"
+    exit
+fi
+if [ "${THEME:-}" = sovereignty ]; then
+    log_in
+    panel
+    open 78 Map
+    size "$W" 1200 760
+    sleep 3
+    click 560 455 "$W" 7
+    sleep 2
+    click 1190 20 "$W" 0
+    sleep 4
+    shot map-filter "$W"
     exit
 fi
 if [ "${THEME:-}" = opportunities ]; then
@@ -199,17 +229,7 @@ if [ -n "${THEME:-}" ]; then
     exit
 fi
 
-# The clients, the main on top of the others.
-scene=3
-clients=()
-for who in "Mira Testpilot" "Cleo Sample" "Bram Testpilot" "Ana Prime"; do
-    python3 -I /kit/client.py "$who" "/seed/scene-$scene.png" >/dev/null 2>&1 &
-    clients+=($!)
-    scene=$((scene - 1))
-    sleep 1.5
-    swaymsg "[title=\"^EVE - $who$\"] move position 0 0" >/dev/null
-done
-swaymsg '[title="^EVE - Ana Prime$"] focus' >/dev/null
+log_in
 /dopamisk daemon >/box/daemon.log 2>&1 &
 daemon=$!
 sleep 6

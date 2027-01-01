@@ -836,7 +836,7 @@ struct OldReports {
 #[serde(default)]
 pub struct MapSettings {
     /// What systems are coloured by: `security`, `hostiles`, `jumps`,
-    /// `kills`, `npc-kills`, `sovereignty`, `mining` or `jump-range`.
+    /// `kills`, `pods`, `npc-kills`, `sovereignty`, `mining` or `jump-range`.
     pub colors: String,
     /// The regions open in tabs, by name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
