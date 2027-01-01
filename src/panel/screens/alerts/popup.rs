@@ -47,7 +47,7 @@ use crate::notifications::sighted::ALSO;
 use crate::notifications::{card, copied, Notification, Origin};
 use crate::notify::{self, Urgency};
 use crate::panel::copying::Of;
-use crate::panel::crew::Whisper;
+use crate::panel::crew::{AsteroidSays, Whisper};
 use crate::panel::intel_sources::mark;
 use crate::panel::kit::frame::{self, Cut};
 use crate::panel::kit::Button;
@@ -429,6 +429,15 @@ impl Popups {
             until: self.until(cx),
         });
         self.start(cx);
+    }
+
+    /// One more was on an asteroid that the card may still have. It's no news:
+    /// the card doesn't come back for it, nor stay longer.
+    pub fn join(&mut self, says: &AsteroidSays, cx: &mut Context<Self>) {
+        let quiet = self.quiet.as_mut();
+        if quiet.is_some_and(|quiet| whispers::join(&mut quiet.lines, says)) {
+            cx.notify();
+        }
     }
 
     /// The holds go on filling while it's there, or are emptied.
@@ -945,7 +954,7 @@ pub fn send_to_desktop(alert: &Alert) {
 
 /// Where ours can't be shown.
 pub fn whisper_to_desktop(lines: &[Whisper]) {
-    let lines: Vec<String> = lines.iter().map(Whisper::says).collect();
+    let lines = whispers::in_words(lines);
     notify::send("Mining", &lines.join("\n"), Urgency::Low);
 }
 
@@ -1253,7 +1262,7 @@ impl PopupView {
         let frame = frame::backdrop(Cut::BottomRight, Some(inside), None, None, border);
         let shared = self.popups.read(cx).shared.clone();
         let content = whispers::content(&quiet.lines, &shared, &t, window, cx);
-        let title = whispers::label(&quiet.lines);
+        let title = whispers::in_words(&quiet.lines).join(", ");
         let cross = self.cross(("dismiss-quiet", 0), &title, &t, Popups::dismiss_quiet);
         div()
             .id("quiet")

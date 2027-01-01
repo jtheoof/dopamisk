@@ -1734,8 +1734,11 @@ it does nothing, so it isn't lit under the pointer; its cross is only there then
 - A mining crystal that's destroyed is on the same card, under the holds: "Ana Prime's mining
   crystal is destroyed", or "3 mining crystals are destroyed" and whose each is, with the
   crystal's picture, its name without "Mining Crystal", and the module it was in.
-- Asteroids that are depleted come last on it: "Ana Prime depleted an asteroid", or "3 asteroids
-  are depleted" and a line for each, with who mined it and the module.
+- Asteroids that are depleted come last on it: "Ana Prime depleted an asteroid", or "An asteroid
+  is depleted" if several characters were on it, or "2 asteroids are depleted". Under it is a
+  line for each character, once, with the module. EVE doesn't say which asteroid it was: what
+  comes within 30 s of the last is the same one. It only adds its line, without a sound, and the
+  card doesn't come back or stay longer for it.
 - The numbers go on while it's there. Once a hold is full, its ring, meter and percent are
   `act-on`, and so is the card's bar. One that was emptied goes.
 
