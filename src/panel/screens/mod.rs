@@ -48,6 +48,7 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use super::contracts::Contracts;
+use super::copying::Copying;
 use super::crew::Crew;
 use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
@@ -284,6 +285,8 @@ pub struct Shared {
     pub crew: Entity<Crew>,
     /// Who of mine is held.
     pub tackled: Entity<Tackled>,
+    /// What the buttons put on the clipboard that copy a text.
+    pub copying: Entity<Copying>,
     /// Where the threat watchers look, and what they see there.
     pub regions: Entity<Regions>,
 }

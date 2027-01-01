@@ -103,7 +103,7 @@ impl Scanner {
         if let Some(scan) = self.scan_mut(id) {
             scan.told = Some((to, act));
         }
-        let texts = self.shared.tackled.read(cx).texts();
+        let texts = self.shared.copying.read(cx).texts();
         texts.fetch_add(1, Ordering::Relaxed);
         cx.notify();
         let asking = self.clipboard.as_ref().map(Clipboard::asking);

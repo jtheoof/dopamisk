@@ -49,7 +49,10 @@ pub fn counted(told: &Told) -> Notification {
     match told.watch {
         Watch::Local => note.found = vec![Found::Others(told.count)],
         // Ships, rats or anything: what they are is said in words.
-        Watch::Grid => note.text.clone_from(&told.what),
+        Watch::Grid => {
+            note.text.clone_from(&told.what);
+            note.on_grid = Some(told.count.saturating_sub(told.rats));
+        }
     }
     note.tidied()
 }
@@ -60,10 +63,12 @@ pub fn note(report: &Report) -> Notification {
     let there = there(told);
     let all = seen.len() as u32 + report.others;
     // What else there is: rats, and what couldn't be read among them.
-    let beside = match report.rats {
-        0 => String::new(),
-        rats => words(0, told.count.saturating_sub(all + rats), rats),
+    let unread = match report.rats {
+        0 => 0,
+        rats => told.count.saturating_sub(all + rats),
     };
+    let beside = words(0, unread, report.rats);
+    let on_grid = (told.watch == Watch::Grid).then_some(all + unread);
     if all == 0 || (told.watch == Watch::Grid && !told.names) {
         let pilots = words(all, 0, 0);
         let text = [pilots, beside].into_iter().filter(|w| !w.is_empty());
@@ -71,6 +76,7 @@ pub fn note(report: &Report) -> Notification {
         return Notification {
             title: format!("{text} {there}"),
             text,
+            on_grid,
             ..about(told)
         }
         .tidied();
@@ -126,6 +132,7 @@ pub fn note(report: &Report) -> Notification {
         asked: new.map(pilot).collect(),
         found,
         facts,
+        on_grid,
         ..about(told)
     }
     .tidied()
@@ -180,6 +187,7 @@ mod tests {
                 time: 100,
                 count: 3,
                 what: "3 hostiles".into(),
+                rats: 0,
                 names: true,
                 because: vec!["When a hostile shows up in Local".into()],
                 grows: false,
@@ -271,6 +279,18 @@ mod tests {
         (unnamed.rats, unnamed.told.names) = (2, false);
         let (counted, title) = ("1 pilot, 2 rats", "1 pilot, 2 rats in Jita");
         assert_eq!(says(&unnamed), words(title, Some(counted), None));
+        // They aren't passed on.
+        let who = Default::default();
+        let copied = |note: &Notification| crate::notifications::copied::line(note, &who);
+        let passed_on = |report: &Report| copied(&super::note(report));
+        assert_eq!(passed_on(&unnamed).as_deref(), Some("Jita  1 on grid"));
+        assert_eq!(passed_on(&both).as_deref(), Some("Jita  Jane  Sabre"));
+        // "1 entry, 2 rats", then three.
+        assert_eq!(passed_on(&only).as_deref(), Some("Jita  1 on grid"));
+        only.rats = 3;
+        assert_eq!(passed_on(&only), None);
+        only.told.rats = 3;
+        assert_eq!(copied(&super::counted(&only.told)), None);
     }
 
     #[test]

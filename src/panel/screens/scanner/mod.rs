@@ -286,7 +286,7 @@ fn watch(shared: &Shared, game: &Game, cx: &mut Context<Scanner>) -> Option<Clip
     let clipboard = match clipboard {
         Ok(clipboard) => {
             let asking = clipboard.asking();
-            (shared.tackled).update(cx, |t, _| t.use_clipboard(asking));
+            (shared.copying).update(cx, |c, _| c.use_clipboard(asking));
             clipboard
         }
         Err(e) => {

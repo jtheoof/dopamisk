@@ -665,6 +665,9 @@ struct Told<'a> {
     /// "3 hostiles", "2 entries on Combat".
     #[cfg_attr(not(unix), allow(dead_code))]
     what: String,
+    /// How many of them are known to be rats.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    rats: u32,
     /// Others were there already.
     #[cfg_attr(not(unix), allow(dead_code))]
     grows: bool,
@@ -1106,6 +1109,7 @@ impl Scanner {
             time: crate::intel::positions::now(),
             count: told.count,
             what: told.what.clone(),
+            rats: told.rats,
             names: done.names,
             because: done.because,
             grows: told.grows,
@@ -1488,6 +1492,7 @@ impl Scanner {
                 known_system: alert.known_system,
                 count: alert.threats,
                 what: threats_label(alert.threats),
+                rats: 0,
                 grows: alert.grows,
                 of: &alert.characters,
                 no_rats: false,
@@ -1572,6 +1577,7 @@ impl Scanner {
                 known_system: alert.known_system,
                 count: alert.entries.all,
                 what,
+                rats: alert.entries.rats,
                 grows: alert.grows,
                 of: &alert.characters,
                 no_rats,

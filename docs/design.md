@@ -948,6 +948,7 @@ taken:
 | Open Contract | opens its page in Contracts | first in the menu that the keyboard opens on a row about one in Notifications, where the mouse has the row itself |
 | Copy Text | copies a mail without its links | the menu of an opened mail, first, with the `copy` icon |
 | Open in Browser, Copy Address | follow a link in a mail, or copy where it leads | the menu of that link, in that order |
+| Copy Intel | copies who the player's clients saw in a system, as a line for an intel channel | a notification of Local or the overview, at the right of the count's line, with the `copy` icon |
 | Copy Name | copies a system's name, or a mining session's, for a bookmark in EVE | a system's menu, or the session's tab's, with the `copy` icon |
 | Rename | lets the player type another name in the place of the one there is | the menu of a mining session's tab, first, with the `edit` icon |
 | It's Another Site, Same Site | answer whether a scan is of the session's site: the first puts what came since in a tab of its own | the line that asks, under the tabs |
@@ -1638,6 +1639,21 @@ Good News off in Settings it goes instead. Nothing changes under the pointer. It
 only told where an alert told of the system, and once. Its sound is a sign, under half a
 second and far quieter than an alert's, and silent for 5 seconds after one of those.
 
+**Copy Intel** is for telling an intel channel of a threat the player's own clients
+saw. It's only on notifications of who's in Local or on the overview, and their details: not on
+what somebody reported already. It puts a line on the clipboard, for the player to paste.
+It's a 24 px button with the `copy` icon, at the right of the count's line, so no card gets
+taller for it, and it's on cards cut to two lines too. Where there's no room, the
+pilots' worst tag goes first. The line has two spaces between things, as the game leaves
+after a link: "HED-GP  Jane Example  Loki  Ana Prime  +1". It names five pilots at most, each
+with their ship if it's known, and counts the rest. Until names are known it's
+"HED-GP  3 hostiles" for Local and "HED-GP  2 on grid" for the overview, where it isn't
+known who's hostile. Friends, the player's own characters and rats are never named in it, and
+once there are names, what couldn't be read isn't counted. Until then the overview's number
+can have friends in it, and rats that weren't told apart, and Local's a friend whose flag has
+a hostile colour, such as a suspect. Names that come after the click change nothing on the
+clipboard, and another click copies them too. With only friends or only rats there's no button.
+
 **Rats** is a tick under "Something New on the Overview", for each alert, and on at
 first. Without it, an overview with nothing new but rats is quiet, and whatever can't
 be read as a rat for sure alerts: an alert too many is better than a pilot missed. That
@@ -1645,8 +1661,7 @@ needs EVE in English at 100% UI Scaling, with the Name and Type columns, which i
 tooltip says in a few words; while nothing can be read, a red line under the tick says
 that rats alert as well. Once the overview is read, the card says how many rats there
 are, in `text-secondary` after the pilots: "1 pilot" then "3 rats", or "3 rats" alone.
-Without Look Up Who They Are it's one text in `text-strong`, "1 pilot, 3 rats". The
-right of that line stays free.
+Without Look Up Who They Are it's one text in `text-strong`, "1 pilot, 3 rats".
 
 **The sound of an alert** is a row: the sound, its volume with a 96 px slider and the percent,
 and Try It. What several things can set off has a row for each that's ticked, in the order of the

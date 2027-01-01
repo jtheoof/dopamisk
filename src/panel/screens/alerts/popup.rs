@@ -44,11 +44,13 @@ use crate::intel::positions;
 use crate::local_scan::Watch;
 use crate::map::colors::rounded_security;
 use crate::notifications::sighted::ALSO;
-use crate::notifications::{card, Notification, Origin};
+use crate::notifications::{card, copied, Notification, Origin};
 use crate::notify::{self, Urgency};
+use crate::panel::copying::Of;
 use crate::panel::crew::Whisper;
 use crate::panel::intel_sources::mark;
 use crate::panel::kit::frame::{self, Cut};
+use crate::panel::kit::Button;
 use crate::panel::kit::{icons, Truncated};
 use crate::panel::layer;
 use crate::panel::pilots::{Drawn, Viewer};
@@ -192,6 +194,8 @@ impl Popups {
             }),
             // What's on the way.
             cx.observe(&shared.intel, |p, _, cx| p.mark(cx)),
+            // A button says something else.
+            cx.observe(&shared.copying, |_, _, cx| cx.notify()),
             // Who's held, and for how long.
             cx.observe(&shared.tackled, |p, _, cx| p.look_at_tackled(cx)),
             // Who turned out to be a friend.
@@ -231,6 +235,19 @@ impl Popups {
             tick: None,
             trouble: None,
             _subs: subs,
+        }
+    }
+
+    /// Put what's known by now on the clipboard, for an intel channel.
+    fn copy_intel(&mut self, id: usize, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.iter().find(|c| c.id == id) else {
+            return;
+        };
+        let who = self.shared.standings.read(cx).known();
+        // None once they turned out to be friends, or rats.
+        if let Some(line) = copied::line(card.latest(), &who) {
+            let copying = self.shared.copying.clone();
+            copying.update(cx, |c, cx| c.put(Of::Card(id), line, cx));
         }
     }
 
@@ -1297,6 +1314,28 @@ impl PopupView {
             let room = room(system, short.as_deref(), window, cx);
             route::strip(card.id, way, &card.marks, face, room, &t)
         });
+        let copy = copied::line(&card.alert.note, &who).map(|_| {
+            let (popups, id) = (self.popups.clone(), card.id);
+            let button = Button::new("copy-intel", "Copy Intel")
+                .small()
+                .icon(icons::COPY)
+                .act(
+                    shared.copying.read(cx).act(&Of::Card(id)),
+                    "Copying…",
+                    "Copied",
+                )
+                .about(eve_data::universe().systems[system].name.clone())
+                .tip("Paste it in an intel channel")
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    popups.update(cx, |p, cx| p.copy_intel(id, cx));
+                });
+            // The card under it isn't hovered or pressed with it.
+            div()
+                .id(("copy", id))
+                .block_mouse_except_scroll()
+                .child(button)
+        });
         shared.pilots.update(cx, |known, cx| {
             let look = Look {
                 t: &t,
@@ -1384,7 +1423,11 @@ impl PopupView {
                     .child(Truncated::new(("also", card.id), rats.clone()))
             });
             let alerts = (!alerts.is_empty()).then(|| alert(alerts, &look));
-            let summary = (is_clear || count.is_some() || alerts.is_some()).then(|| {
+            // The details have no fixed height: there it can have a line of its own.
+            let has_line = is_clear || count.is_some() || alerts.is_some();
+            let has_line = has_line || (shows_details && copy.is_some());
+            let friendly = friendly(crowd, &t).map(|f| f.pr(size::S4));
+            let summary = has_line.then(|| {
                 let from = card.alert.note.source();
                 line()
                     .gap(size::S8)
@@ -1394,9 +1437,28 @@ impl PopupView {
                     .children(local)
                     .children(also)
                     .children(alerts)
-                    // Last: they may come later, and nothing moves.
-                    .children(worst)
-                    .children(friendly(crowd, &t).map(|f| f.ml_auto().pr(size::S4)))
+                    // After those: they may come later, and nothing moves. Beside
+                    // the button the tag goes where there's no room: it wraps then.
+                    .children(worst.map(|worst| {
+                        if copy.is_none() {
+                            return div().flex_none().child(worst);
+                        }
+                        let room = div().flex().flex_wrap().flex_1().min_w_0();
+                        room.h(size::POPUP_ROW)
+                            .overflow_hidden()
+                            .child(div().h_full())
+                            .child(div().flex().h_full().items_center().child(worst))
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(size::S4)
+                            .ml_auto()
+                            .children(friendly)
+                            .children(copy),
+                    )
             });
             let head = 1 + usize::from(summary.is_some());
             let rows = match !cut_short || shows_details {

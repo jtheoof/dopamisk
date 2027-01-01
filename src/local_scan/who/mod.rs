@@ -93,6 +93,8 @@ pub struct Told {
     pub count: u32,
     /// ...and in words: "3 hostiles", "2 entries on Combat".
     pub what: String,
+    /// How many of them are known to be rats.
+    pub rats: u32,
     /// Who they are is to be looked up. Without, only what was read is said,
     /// and nobody is asked.
     pub names: bool,
@@ -558,6 +560,7 @@ mod tests {
             time: 100,
             count: 2,
             what: "2 hostiles".into(),
+            rats: 0,
             names: true,
             because: Vec::new(),
             grows: false,
