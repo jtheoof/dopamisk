@@ -83,12 +83,15 @@ impl CrystalSays {
     }
 }
 
-/// An asteroid that somebody mined to its end.
+/// An asteroid that somebody mined to its end, one of these for each who was on
+/// it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AsteroidSays {
     pub who: String,
     /// What mined it.
     pub module: String,
+    /// Which one it was: see `Engine::take_asteroid`.
+    pub asteroid: u64,
     /// Only shows what one looks like.
     pub sample: bool,
 }
@@ -664,6 +667,7 @@ impl Crew {
             MiningEvent::AsteroidDepleted => Whisper::Asteroid(AsteroidSays {
                 who,
                 module: SAMPLE_MODULE.to_string(),
+                asteroid: 0,
                 sample: true,
             }),
         })

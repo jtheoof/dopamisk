@@ -716,12 +716,19 @@ impl Alerts {
                         let says = CrystalSays::new(&happened.character, crystal, module);
                         quiet = Some(Whisper::Crystal(says));
                     }
-                    if let Event::AsteroidDepleted(module) = &happened.event {
-                        quiet = Some(Whisper::Asteroid(AsteroidSays {
+                    if let (Event::AsteroidDepleted(module), Some(asteroid)) =
+                        (&happened.event, self.engine.take_asteroid())
+                    {
+                        let says = AsteroidSays {
                             who: happened.character.clone(),
                             module: module.clone(),
+                            asteroid,
                             sample: false,
-                        }));
+                        };
+                        if alert.is_none() {
+                            self.join_asteroid(&says, cx);
+                        }
+                        quiet = Some(Whisper::Asteroid(says));
                     }
                     let does = told
                         .new
@@ -914,6 +921,13 @@ impl Alerts {
         if let Some(alert) = self.engine.reminded(&due.rules, event, who, says, now()) {
             self.alert_quietly(&alert, due.says.clone(), cx);
         }
+    }
+
+    /// Nothing new, but the card of that asteroid may still be there.
+    fn join_asteroid(&mut self, says: &AsteroidSays, cx: &mut Context<Self>) {
+        let who = [&says.who];
+        (self.shared.crew).update(cx, |c, cx| c.find_ids(who.into_iter(), cx));
+        self.popups.update(cx, |p, cx| p.join(says, cx));
     }
 
     /// With the small card for what needs nothing done, that `says` it.

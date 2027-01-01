@@ -33,6 +33,11 @@ use std::rc::Rc;
 /// How old news may be, in seconds: the pilots of a message are looked up
 /// first, and the computer's clock may not be EVE's.
 const FRESH: i64 = 120;
+/// What's depleted within so many seconds of the last is the same asteroid.
+/// Each module that's on it stops at the end of its own cycle, and EVE doesn't
+/// say which asteroid it was. The lines of one usually come less than 30 s
+/// apart, and those of the next much later.
+const SAME_ASTEROID: i64 = 30;
 /// The same for a kill, which zKillboard has a minute or two later.
 const FRESH_KILL: i64 = 300;
 /// The same words by the same player within so many seconds are the same
@@ -107,6 +112,14 @@ pub struct Cleared {
     pub alert: Option<Alert>,
 }
 
+/// An asteroid that was depleted, by the times in the logs.
+#[derive(Debug)]
+struct Asteroid {
+    id: u64,
+    first: i64,
+    last: i64,
+}
+
 /// A character in combat, whose end a rule waits for.
 #[derive(Debug, Clone)]
 struct Fight {
@@ -166,6 +179,11 @@ pub struct Engine {
     ended: Vec<(Rule, usize, i64)>,
     /// By their EVE IDs: see [`Engine::take_hostile`].
     hostile: Vec<u32>,
+    /// The last that were depleted.
+    asteroids: Vec<Asteroid>,
+    last_asteroid: u64,
+    /// See [`Engine::take_asteroid`].
+    of_asteroid: Option<u64>,
 }
 
 impl Engine {
@@ -196,7 +214,36 @@ impl Engine {
             ended: Vec::new(),
             of_tackle: None,
             hostile: Vec::new(),
+            asteroids: Vec::new(),
+            last_asteroid: 0,
+            of_asteroid: None,
         }
+    }
+
+    /// Which asteroid was depleted at `time`, by a number of its own, and
+    /// whether it's the first that's heard of it. One character's log may be
+    /// read later than another's.
+    fn asteroid(&mut self, time: i64, now: i64) -> (u64, bool) {
+        (self.asteroids).retain(|a| now - a.last <= FRESH + SAME_ASTEROID);
+        let same =
+            |a: &&mut Asteroid| (a.first - SAME_ASTEROID..=a.last + SAME_ASTEROID).contains(&time);
+        if let Some(a) = self.asteroids.iter_mut().find(same) {
+            (a.first, a.last) = (a.first.min(time), a.last.max(time));
+            return (a.id, false);
+        }
+        self.last_asteroid += 1;
+        self.asteroids.push(Asteroid {
+            id: self.last_asteroid,
+            first: time,
+            last: time,
+        });
+        (self.last_asteroid, true)
+    }
+
+    /// Which asteroid what just [`Engine::happened`] was about, by a number of
+    /// its own. Only the first that's heard of it may be an alert.
+    pub fn take_asteroid(&mut self) -> Option<u64> {
+        self.of_asteroid.take()
     }
 
     /// The systems that what was just [`Engine::heard`] or
@@ -933,11 +980,18 @@ impl Engine {
 
     /// Something happened to one of my characters.
     pub fn happened(&mut self, happened: &Happened, now: i64) -> Option<Alert> {
-        (self.asked, self.of_tackle) = (None, None);
+        (self.asked, self.of_tackle, self.of_asteroid) = (None, None, None);
         if !self.is_news(happened.time, now, FRESH) {
             return None;
         }
         self.fight(happened, now);
+        if let Event::AsteroidDepleted(_) = &happened.event {
+            let (id, is_new) = self.asteroid(happened.time, now);
+            self.of_asteroid = Some(id);
+            if !is_new {
+                return None;
+            }
+        }
         let character = &happened.character;
         let causes = happened.event.causes();
         let mut rules: Vec<Rule> = (self.rules.iter())
@@ -2467,6 +2521,10 @@ mod tests {
             ..Default::default()
         }));
         shot.repeat_secs = 0;
+        let crystal = || Event::CrystalDestroyed {
+            crystal: "Simple Asteroid Mining Crystal Type A II".into(),
+            module: "Modulated Strip Miner II".into(),
+        };
         let digs = [MiningEvent::AsteroidDepleted, MiningEvent::CrystalDestroyed];
         let mut game = game(vec![mines(&digs), shot]);
         let mut tells = |event: Event| {
@@ -2474,7 +2532,7 @@ mod tests {
             game.engine.happened(&happened, 1001).is_some()
         };
         for _ in 0..BURST * 2 {
-            assert!(tells(Event::AsteroidDepleted("Miner II".into())));
+            assert!(tells(crystal()));
         }
         let who = || Event::AttackedBy("Sabre [CORP] [Rook Dane]".into());
         assert!(tells(who()));
@@ -2548,6 +2606,64 @@ mod tests {
         let depleted = Event::AsteroidDepleted("Miner II".into());
         let alert = game.engine.happened(&happened("Mia", depleted, 1001), 1001);
         assert_eq!(alert.unwrap().note.because.len(), 2);
+    }
+
+    /// The seconds after the start at which there was an alert, each with
+    /// whether it sounds. `lines`: when it's read, the time in it and who.
+    fn depletes(rules: Vec<Rule>, lines: &[(i64, i64, &str)]) -> Vec<(i64, bool)> {
+        let mut game = game(rules);
+        let mut told = Vec::new();
+        for (read, time, who) in lines {
+            let depleted = Event::AsteroidDepleted("Miner II".into());
+            let happened = happened(who, depleted, START + time);
+            let alert = game.engine.happened(&happened, START + read);
+            assert!(game.engine.take_asteroid().is_some());
+            // Nor does the history have it twice.
+            assert_eq!(game.engine.take_asked().is_some(), alert.is_some());
+            told.extend(alert.map(|a| (*read, a.sound.is_some())));
+        }
+        told
+    }
+
+    #[test]
+    fn an_asteroid_is_told_once_however_many_mine_it() {
+        let new = || mines(&[MiningEvent::AsteroidDepleted]);
+        let old = || {
+            rule(When::Game(super::Game {
+                of: vec![Happening::AsteroidDepleted],
+                ..Default::default()
+            }))
+        };
+        for rules in [vec![new()], vec![old()], vec![old(), new()]] {
+            let at = |lines: &[(i64, &'static str)]| {
+                let lines: Vec<_> = lines.iter().map(|&(t, who)| (t, t, who)).collect();
+                depletes(rules.clone(), &lines)
+            };
+            // Two characters with two modules each, and the same module twice.
+            let group = [(1, "Mia"), (9, "Max"), (20, "Mia"), (45, "Max")];
+            assert_eq!(at(&group), [(1, true)]);
+            assert_eq!(at(&[(1, "Mia"), (1, "Mia")]), [(1, true)]);
+            // Each within 30 s of the one before.
+            assert_eq!(at(&[(1, "Mia"), (31, "Max"), (61, "Mia")]), [(1, true)]);
+            // Two asteroids.
+            assert_eq!(at(&[(1, "Mia"), (61, "Mia")]), [(1, true), (61, true)]);
+            assert_eq!(at(&[(1, "Mia"), (32, "Max")]), [(1, true), (32, true)]);
+        }
+    }
+
+    #[test]
+    fn asteroids_go_by_the_times_in_the_logs() {
+        let told = |lines: &[_]| depletes(vec![mines(&[MiningEvent::AsteroidDepleted])], lines);
+        // Read a minute late, and after the next one.
+        let late = [
+            (1, 1, "Mia"),
+            (62, 62, "Mia"),
+            (63, 10, "Max"),
+            (64, 70, "Max"),
+        ];
+        assert_eq!(told(&late), [(1, true), (62, true)]);
+        // Read together, but a minute apart.
+        assert_eq!(told(&[(70, 5, "Mia"), (70, 65, "Mia")]).len(), 2);
     }
 
     #[test]

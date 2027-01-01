@@ -3,6 +3,7 @@
 //! is by their portrait. A click on it does nothing, as nothing is left to be
 //! done here; pointing at it shows its cross.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, AnyElement, Div, Hsla, RenderImage, Window};
@@ -68,10 +69,38 @@ fn broken_title(lines: &[Whisper]) -> Option<String> {
     counted(all, "mining crystals are destroyed")
 }
 
-/// And of all the asteroids.
+/// And of all the asteroids: several characters may have been on the same.
 fn depleted_title(lines: &[Whisper]) -> Option<String> {
-    let all = lines.iter().filter(|l| matches!(l, Whisper::Asteroid(_)));
-    counted(all, "asteroids are depleted")
+    let all: HashSet<u64> = asteroids(lines).map(|a| a.asteroid).collect();
+    Some(match (all.len(), &miners(lines)[..]) {
+        (0, _) => return None,
+        (1, [one]) => Whisper::Asteroid((*one).clone()).says(),
+        (1, _) => "An asteroid is depleted".into(),
+        (n, _) => format!("{n} asteroids are depleted"),
+    })
+}
+
+/// Who was on the asteroids, each once.
+fn miners(lines: &[Whisper]) -> Vec<&AsteroidSays> {
+    let mut all: Vec<&AsteroidSays> = Vec::new();
+    for a in asteroids(lines) {
+        if !all.iter().any(|b| b.who == a.who) {
+            all.push(a);
+        }
+    }
+    all
+}
+
+/// One more was on an asteroid: a line for them, if the card still has one of
+/// it. Whether there's another line now.
+pub fn join(lines: &mut Vec<Whisper>, new: &AsteroidSays) -> bool {
+    let same = asteroids(lines).filter(|a| a.asteroid == new.asteroid);
+    let who: Vec<&String> = same.map(|a| &a.who).collect();
+    if who.is_empty() || who.contains(&&new.who) {
+        return false;
+    }
+    lines.push(Whisper::Asteroid(new.clone()));
+    true
 }
 
 /// What the only one says, or how many there are.
@@ -82,10 +111,19 @@ fn counted<'a>(mut all: impl Iterator<Item = &'a Whisper>, many: &str) -> Option
     }
 }
 
-/// All of it in words, for the screen reader.
-pub fn label(lines: &[Whisper]) -> String {
-    let says = lines.iter().map(Whisper::says);
-    says.collect::<Vec<_>>().join(", ")
+/// All of it in words, for the screen reader and the desktop.
+pub fn in_words(lines: &[Whisper]) -> Vec<String> {
+    let rest = lines.iter().filter(|l| !matches!(l, Whisper::Asteroid(_)));
+    let mut says: Vec<String> = rest.map(Whisper::says).collect();
+    if let Some(title) = depleted_title(lines) {
+        let miners = miners(lines);
+        let named = miners.iter().all(|a| title.contains(&a.who));
+        says.push(title);
+        if !named {
+            says.extend(miners.iter().map(|a| a.who.clone()));
+        }
+    }
+    says
 }
 
 /// Its pictures, if the map's options want any.
@@ -202,10 +240,16 @@ pub fn content(
         .take(shown(broken))
         .flat_map(|c| destroyed(c, broken > 1, &pictures, t, cx))
         .collect();
-    let gone = asteroids(lines).count();
-    let gone_rows: Vec<AnyElement> = asteroids(lines)
-        .take(shown(gone))
-        .map(|a| depleted(a, gone > 1, &pictures, t, cx))
+    let depleted_title = depleted_title(lines);
+    let miners = miners(lines);
+    let gone = miners.len();
+    // Two asteroids of the same pilot: the title has no name.
+    let has_name = |a: &AsteroidSays| {
+        let alone = Whisper::Asteroid(a.clone()).says();
+        depleted_title.as_ref() == Some(&alone)
+    };
+    let gone_rows: Vec<AnyElement> = (miners.iter().take(shown(gone)))
+        .map(|a| depleted(a, !has_name(a), &pictures, t, cx))
         .collect();
     let count = holds(lines).count();
     let rows = holds(lines).take(shown(count));
@@ -234,7 +278,7 @@ pub fn content(
         .when(broken > 0, |d| d.child(rule().mb(size::S4)))
         .children(broken_rows)
         .children(more(broken))
-        .children(depleted_title(lines).map(strong))
+        .children(depleted_title.map(strong))
         .when(gone > 0, |d| d.child(rule().mb(size::S4)))
         .children(gone_rows)
         .children(more(gone))
@@ -452,20 +496,37 @@ mod tests {
 
     #[test]
     fn asteroids_are_counted_apart_from_the_rest() {
-        let depleted = |who: &str| {
-            Whisper::Asteroid(AsteroidSays {
-                who: who.into(),
-                module: "Miner II".into(),
-                sample: false,
-            })
+        let says = |who: &str, asteroid: u64| AsteroidSays {
+            who: who.into(),
+            module: "Miner II".into(),
+            asteroid,
+            sample: false,
         };
-        let lines = [depleted("Ana Prime"), hold("Cyd", true)];
         let title = |lines: &[Whisper]| depleted_title(lines).unwrap();
+        let mut lines = vec![Whisper::Asteroid(says("Ana Prime", 1)), hold("Cyd", true)];
         assert_eq!(title(&lines), "Ana Prime depleted an asteroid");
-        // Also two of the same pilot.
-        let more = [&lines[..], &[depleted("Ana Prime")]].concat();
-        assert_eq!(title(&more), "2 asteroids are depleted");
-        assert!(!more[0].is_of(&more[2]) && broken_title(&more).is_none());
+        assert!(!join(&mut lines, &says("Ana Prime", 1)), "her other module");
+        assert!(!join(&mut lines, &says("Ben Holt", 2)), "not on the card");
+        assert_eq!(lines.len(), 2);
+        // Two of them on the same one.
+        assert!(join(&mut lines, &says("Ben Holt", 1)));
+        assert!(!join(&mut lines, &says("Ben Holt", 1)));
+        assert_eq!(title(&lines), "An asteroid is depleted");
+        let words = [
+            "Cyd's hold is full",
+            "An asteroid is depleted",
+            "Ana Prime",
+            "Ben Holt",
+        ];
+        assert_eq!(in_words(&lines), words);
+        // And on another, each with one line.
+        lines.push(Whisper::Asteroid(says("Ana Prime", 2)));
+        assert!(join(&mut lines, &says("Ben Holt", 2)));
+        assert_eq!(title(&lines), "2 asteroids are depleted");
+        assert_eq!(miners(&lines).len(), 2);
+        assert!(broken_title(&lines).is_none());
+        // A card that's gone stays so.
+        assert!(!join(&mut Vec::new(), &says("Ana Prime", 2)));
     }
 
     #[test]
@@ -493,7 +554,7 @@ mod tests {
         assert_eq!(title(&both), "1 hold is full, 1 nearly");
         assert!(any_full(&both));
         assert_eq!(
-            label(&both),
+            in_words(&both).join(", "),
             "Ana Prime's hold is nearly full, Ben Holt's hold is full, Time to compress"
         );
         // A newer one of the same pilot takes the place of theirs.
