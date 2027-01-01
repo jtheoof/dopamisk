@@ -306,6 +306,21 @@ impl Known {
     }
 }
 
+/// The characters logged in, by ID. It may wait for the keyring, which isn't
+/// unlocked for it. Tests have none: they don't look in the user's.
+pub fn names() -> Vec<(u64, String)> {
+    if cfg!(test) {
+        return Vec::new();
+    }
+    let logins = Logins::shared();
+    let known = match logins.known() {
+        known @ Known::Read(_) => known,
+        _ => logins.look(),
+    };
+    let all = known.logins().iter();
+    all.map(|l| (l.id, l.name.clone())).collect()
+}
+
 /// A character's tokens. Whoever has it locked is the only one to ask EVE
 /// for new ones.
 #[derive(Default)]

@@ -20,6 +20,7 @@ use crate::pilots::pictures::Picture;
 
 const NO_ACCOUNT: &str = "No account";
 const RENEW: &str = "Needs a new login";
+const UNFOUND: &str = "No settings found";
 
 /// A character's row, for what changes in it under the pointer.
 const ROW: &str = "character";
@@ -99,6 +100,7 @@ pub fn picker(
         who,
         |_| true,
         None,
+        &[],
         files,
         picked,
         many,
@@ -110,13 +112,15 @@ pub fn picker(
 }
 
 /// The same, of those `listed` alone. `source` is copied to the others: it has
-/// the main's crown for a checkbox, with this in its tooltip.
+/// the main's crown for a checkbox, with this in its tooltip. Nothing can be
+/// copied to those `unfound`: they're last, and can't be ticked.
 #[allow(clippy::too_many_arguments)]
 pub fn picker_of(
     id: &'static str,
     who: Who,
     listed: impl Fn(&Owner) -> bool,
     source: Option<(u64, SharedString)>,
+    unfound: &[String],
     files: &Entity<Files>,
     picked: &[u64],
     many: bool,
@@ -130,6 +134,7 @@ pub fn picker_of(
         who,
         listed,
         source,
+        unfound,
         files,
         picked,
         many,
@@ -158,6 +163,7 @@ pub fn picker_with_logins(
         Who::Character,
         |_| true,
         None,
+        &[],
         files,
         picked,
         false,
@@ -176,6 +182,7 @@ fn list(
     who: Who,
     listed: impl Fn(&Owner) -> bool,
     source: Option<(u64, SharedString)>,
+    unfound: &[String],
     files: &Entity<Files>,
     picked: &[u64],
     many: bool,
@@ -397,6 +404,8 @@ fn list(
         };
         Note::new(none, Tone::Secondary)
     });
+    let unfound = unfound.iter().map(|name| unfound_row(id, name, inset, &t));
+    let unfound: Vec<_> = unfound.collect();
     let still = entity.clone();
     div()
         .id((id, 0usize))
@@ -408,10 +417,52 @@ fn list(
                 Who::Account => size::S2,
                 Who::Character => size::S8,
             });
-            let all = all.children(empty).children(cards);
+            let all = all.children(empty).children(cards).children(unfound);
             all.p(size::S8).overflow_y_scrollbar()
         })
         .child(menu.read(cx).menu.clone())
+}
+
+/// A character whose settings weren't found, as the others but disabled.
+fn unfound_row(id: &'static str, name: &str, inset: Pixels, t: &Tokens) -> impl IntoElement {
+    let ink = color(t.text_disabled_label);
+    let key = |part: &str| (ElementId::from(id), format!("unfound-{part}-{name}"));
+    let row = gpui_base::Checkbox::new(key("row"))
+        .disabled(true)
+        .accessibility_label(format!("{name}, {UNFOUND}"))
+        .flex()
+        .items_center()
+        .gap(size::S8)
+        .min_h(size::CHARACTER_ROW)
+        .pr(size::S8)
+        // As far in as on a card, whose edge is at its left.
+        .pl(size::LINE + size::CARD_EDGE + inset)
+        .text_color(ink)
+        .child(crate::panel::kit::check_mark(false, true, t))
+        .child(picture(
+            None,
+            size::CHARACTER_PICTURE,
+            icons::portrait(),
+            ink,
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(text::BODY)
+                        .child(Truncated::new(key("name"), name.to_string())),
+                )
+                .child(div().text_size(text::DETAIL).child(UNFOUND)),
+        );
+    div()
+        .id(key("tip"))
+        .flex_none()
+        .tip("Log in with it once, in EVE.")
+        .child(row)
 }
 
 /// An account with its characters, or those whose account isn't known: one of

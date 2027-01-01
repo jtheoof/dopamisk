@@ -756,12 +756,8 @@ impl Loaded {
                 Some(a) => (named(a.id, accounts), Some(a.id)),
                 None => (String::new(), None),
             };
-            let same = |o: &&mut Owner| Some(o.id) == *id || o.name.eq_ignore_ascii_case(name);
-            if let Some(there) = self.characters.iter_mut().find(same) {
-                // No log names it, but its login does.
-                if !there.is_named() {
-                    (there.name, there.note, there.account) = (name.clone(), note, of);
-                }
+            let same = |o: &Owner| Some(o.id) == *id || o.name.eq_ignore_ascii_case(name);
+            if self.characters.iter().any(same) {
                 continue;
             }
             self.characters.push(Owner {
@@ -959,7 +955,7 @@ mod tests {
         accounts.add(10);
         accounts.assign(10, "Bram Testpilot");
         let mut loaded = Loaded {
-            characters: vec![owner(1, "Ana Prime", None), owner(2, "2", None)],
+            characters: vec![owner(1, "Ana Prime", None), owner(2, "Cleo Prime", None)],
             ..Loaded::default()
         };
         for o in &mut loaded.characters {
