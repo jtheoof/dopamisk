@@ -48,6 +48,7 @@ mod judge;
 pub mod overview;
 #[cfg(unix)]
 pub mod picker;
+mod scans;
 pub mod systems;
 #[cfg(unix)]
 pub mod who;
@@ -99,8 +100,6 @@ const GONE: Duration = Duration::from_secs(60);
 /// A selected tab's line is under a set-up tab when its middle is within
 /// this many client window units of the tab's label.
 const TAB_SLACK: f32 = 8.0;
-/// How long the scans saved in `scan_dir` are kept.
-const KEEP_SCANS: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How long a client's selected tab label is trusted while its line
 /// stays put (it is read to tell whether the tabs changed).
 const RELABEL: Duration = Duration::from_secs(5);
@@ -569,7 +568,7 @@ fn has_cards() -> bool {
 /// Where what the watchers saw is saved: each alert's region, and
 /// snapshots, as `scan-local-<character>-<time>-<kind>.png` or
 /// `scan-grid-…` (`scan-frame-<character>-<time>.png` for a whole frame),
-/// for `KEEP_SCANS`.
+/// until `scans` deletes them.
 pub fn scan_dir() -> PathBuf {
     state_dir().join("scan")
 }
@@ -624,6 +623,7 @@ pub fn spawn(config: &Config) {
     let eve_settings_dir = config.eve_settings_dir.clone();
     let shared = Arc::new(Shared::new(config));
     let _ = SHARED.set(Arc::clone(&shared));
+    scans::keep_clean(scan_dir());
     std::thread::Builder::new()
         .name("local-scan".into())
         .spawn(move || Scanner::new(shared).run(eve_settings_dir))
@@ -1718,40 +1718,14 @@ pub fn threats_label(n: u32) -> String {
     }
 }
 
-/// The scan directory, made if needed, without scans older than
-/// `KEEP_SCANS`.
+/// The scan directory, made if needed.
 fn scan_files() -> Option<PathBuf> {
     let dir = scan_dir();
     if let Err(e) = std::fs::create_dir_all(&dir) {
         eprintln!("Scan: can't create {}: {e}", dir.display());
         return None;
     }
-    prune_scans(&dir, KEEP_SCANS);
     Some(dir)
-}
-
-/// Delete the scans (`scan-*.png`) in `dir` last changed longer than
-/// `keep` ago; anything else is left alone.
-fn prune_scans(dir: &std::path::Path, keep: Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !(name.starts_with("scan-") && name.ends_with(".png")) {
-            continue;
-        }
-        let old = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > keep);
-        if old {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
 }
 
 /// Save a client's frame, and its Local region with the hostile flags
@@ -1771,6 +1745,7 @@ fn save_snapshot(
         Ok(()) => println!("Scan: saved {}", path.display()),
         Err(e) => eprintln!("Scan: can't save {}: {e}", path.display()),
     }
+    scans::saved();
     if let (
         Some(Crop {
             image: Some(crop), ..
@@ -1810,6 +1785,7 @@ fn save_region(name: &str, crop: &RgbImage, flags: &[detect::Flag], raw: bool) {
         Ok(()) => println!("Scan: saved {} ({} boxed)", path.display(), flags.len()),
         Err(e) => eprintln!("Scan: can't save {}: {e}", path.display()),
     }
+    scans::saved();
 }
 
 /// A 1 px cyan outline one pixel outside `f`, clipped to the image.
@@ -2009,31 +1985,6 @@ mod tests {
     fn several_clients_in_a_system_are_one_local() {
         let most = most([(1, 2), (2, 0), (1, 3), (1, 0)]);
         assert_eq!(most, BTreeMap::from([(1, 3), (2, 0)]));
-    }
-
-    #[test]
-    fn prunes_only_old_scans() {
-        let dir = crate::test_dir::TestDir::new();
-        for f in [
-            "scan-grid-A-x-alert.png",
-            "scan-frame-A-x.png",
-            "notes.txt",
-            "other.png",
-        ] {
-            std::fs::write(dir.join(f), b"x").unwrap();
-        }
-        // Nothing is older than an hour: all kept.
-        prune_scans(&dir, Duration::from_secs(3600));
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
-        // Everything is older than nothing: only the scans go.
-        std::thread::sleep(Duration::from_millis(20));
-        prune_scans(&dir, Duration::from_millis(1));
-        let mut left: Vec<String> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["notes.txt", "other.png"]);
     }
 
     #[test]
