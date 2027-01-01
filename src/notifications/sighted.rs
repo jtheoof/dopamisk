@@ -3,8 +3,12 @@
 use super::{Notification, Origin, Own};
 use crate::eve_data;
 use crate::intel::state::Found;
+use crate::local_scan::grid_alerts::words;
 use crate::local_scan::who::{Report, Sighting, Told};
 use crate::local_scan::Watch;
+
+/// The fact that says what's there beside pilots: "3 rats".
+pub const ALSO: &str = "Also There";
 
 /// A notification about that, with where it is.
 fn about(told: &Told) -> Notification {
@@ -55,12 +59,33 @@ pub fn note(report: &Report) -> Notification {
     let Report { told, seen, .. } = report;
     let there = there(told);
     let all = seen.len() as u32 + report.others;
-    let title = match (&seen[..], all - seen.len() as u32) {
-        ([one], 0) => format!("{} {there}", one.name),
-        ([first, ..], _) => format!("{} and {} more {there}", first.name, all - 1),
-        ([], _) if all == 1 => format!("1 pilot {there}"),
-        ([], _) => format!("{all} pilots {there}"),
+    // What else there is: rats, and what couldn't be read among them.
+    let beside = match report.rats {
+        0 => String::new(),
+        rats => words(0, told.count.saturating_sub(all + rats), rats),
     };
+    if all == 0 || (told.watch == Watch::Grid && !told.names) {
+        let pilots = words(all, 0, 0);
+        let text = [pilots, beside].into_iter().filter(|w| !w.is_empty());
+        let text = text.collect::<Vec<_>>().join(", ");
+        return Notification {
+            title: format!("{text} {there}"),
+            text,
+            ..about(told)
+        }
+        .tidied();
+    }
+    let mut title = match (&seen[..], all - seen.len() as u32) {
+        ([one], 0) => one.name.clone(),
+        ([first, ..], _) => format!("{} and {} more", first.name, all - 1),
+        ([], _) => words(all, 0, 0),
+    };
+    let mut facts = Vec::new();
+    if !beside.is_empty() {
+        title = format!("{title}, {beside}");
+        facts.push((ALSO, beside));
+    }
+    let title = format!("{title} {there}");
     let text = match told.watch {
         Watch::Local => {
             let more = (report.others > 0).then(|| format!("{} more", report.others));
@@ -100,6 +125,7 @@ pub fn note(report: &Report) -> Notification {
         text,
         asked: new.map(pilot).collect(),
         found,
+        facts,
         ..about(told)
     }
     .tidied()
@@ -154,6 +180,7 @@ mod tests {
                 time: 100,
                 count: 3,
                 what: "3 hostiles".into(),
+                names: true,
                 because: vec!["When a hostile shows up in Local".into()],
                 grows: false,
                 held_back: false,
@@ -164,6 +191,7 @@ mod tests {
             seen: seen.collect(),
             ships: Vec::new(),
             others,
+            rats: 0,
             is_last: false,
         }
     }
@@ -205,6 +233,44 @@ mod tests {
         assert_eq!(card.popup.crowd.hostiles, 14);
         let one = super::note(&report(Watch::Local, &[("Jane", true)], 0));
         assert_eq!((one.title.as_str(), one.asked.len()), ("Jane in Jita", 0));
+    }
+
+    #[test]
+    fn rats_are_told_from_pilots() {
+        let says = |report: &Report| {
+            let note = super::note(report);
+            let card = card(&note, false, &Default::default(), |_| None).unwrap();
+            let also = note.facts.iter().find(|(what, _)| *what == ALSO);
+            (note.title, card.says, also.map(|(_, says)| says.clone()))
+        };
+        let words = |title: &str, says: Option<&str>, also: Option<&str>| {
+            (
+                title.to_string(),
+                says.map(Into::into),
+                also.map(Into::into),
+            )
+        };
+        let mut only = report(Watch::Grid, &[], 0);
+        only.rats = 3;
+        assert_eq!(says(&only), words("3 rats in Jita", Some("3 rats"), None));
+        // One of them can't be read.
+        only.rats = 2;
+        let unread = "1 entry, 2 rats";
+        assert_eq!(
+            says(&only),
+            words("1 entry, 2 rats in Jita", Some(unread), None)
+        );
+        let mut both = report(Watch::Grid, &[("Jane", true)], 0);
+        both.rats = 2;
+        assert_eq!(
+            says(&both),
+            words("Jane, 2 rats in Jita", None, Some("2 rats"))
+        );
+        // Without looking anybody up.
+        let mut unnamed = report(Watch::Grid, &[], 1);
+        (unnamed.rats, unnamed.told.names) = (2, false);
+        let (counted, title) = ("1 pilot, 2 rats", "1 pilot, 2 rats in Jita");
+        assert_eq!(says(&unnamed), words(title, Some(counted), None));
     }
 
     #[test]

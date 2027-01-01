@@ -1638,6 +1638,16 @@ Good News off in Settings it goes instead. Nothing changes under the pointer. It
 only told where an alert told of the system, and once. Its sound is a sign, under half a
 second and far quieter than an alert's, and silent for 5 seconds after one of those.
 
+**Rats** is a tick under "Something New on the Overview", for each alert, and on at
+first. Without it, an overview with nothing new but rats is quiet, and whatever can't
+be read as a rat for sure alerts: an alert too many is better than a pilot missed. That
+needs EVE in English at 100% UI Scaling, with the Name and Type columns, which its
+tooltip says in a few words; while nothing can be read, a red line under the tick says
+that rats alert as well. Once the overview is read, the card says how many rats there
+are, in `text-secondary` after the pilots: "1 pilot" then "3 rats", or "3 rats" alone.
+Without Look Up Who They Are it's one text in `text-strong`, "1 pilot, 3 rats". The
+right of that line stays free.
+
 **The sound of an alert** is a row: the sound, its volume with a 96 px slider and the percent,
 and Try It. What several things can set off has a row for each that's ticked, in the order of the
 ticks, under "Sounds"; with one it's called "Sound". A volume nobody touched is in

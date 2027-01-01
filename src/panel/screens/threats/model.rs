@@ -4,6 +4,7 @@
 //! words, what applying the picker's box saves.
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use image::RgbImage;
@@ -37,6 +38,8 @@ pub struct Seen {
     pub selected_in: HashMap<usize, Vec<String>>,
     /// Why the names in Local, and those on grid, can't be read.
     pub unnamed: [Option<&'static str>; 2],
+    /// Rats can't be told apart on the overview.
+    pub rats_untold: bool,
     /// What has to be put right in some of the clients, in Local and in the
     /// overview: see [`trouble`].
     pub trouble: [Option<String>; 2],
@@ -64,6 +67,7 @@ impl Seen {
             selected_in: selected_in(&grid, order),
             trouble: [local_trouble(&local), grid_trouble(&grid)],
             no_tab: no_tab(&grid),
+            rats_untold: shared.rats_untold.load(Ordering::Relaxed),
             #[cfg(unix)]
             unnamed: [Watch::Local, Watch::Grid].map(|w| Some(shared.unnamed.get(w)?.describe(w))),
             #[cfg(not(unix))]

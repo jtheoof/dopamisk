@@ -43,6 +43,7 @@ use crate::intel::popup::Popup;
 use crate::intel::positions;
 use crate::local_scan::Watch;
 use crate::map::colors::rounded_security;
+use crate::notifications::sighted::ALSO;
 use crate::notifications::{card, Notification, Origin};
 use crate::notify::{self, Urgency};
 use crate::panel::crew::Whisper;
@@ -1375,6 +1376,13 @@ impl PopupView {
                     .child(Truncated::new(("local", card.id), words))
             });
             let count = count.or(says.map(|s| s.into_any_element()));
+            let also = note.facts.iter().find(|(what, _)| *what == ALSO);
+            let also = also.filter(|_| !shows_details).map(|(_, rats)| {
+                let quiet = div().flex_initial().min_w_0();
+                quiet
+                    .text_color(color(t.text_secondary))
+                    .child(Truncated::new(("also", card.id), rats.clone()))
+            });
             let alerts = (!alerts.is_empty()).then(|| alert(alerts, &look));
             let summary = (is_clear || count.is_some() || alerts.is_some()).then(|| {
                 let from = card.alert.note.source();
@@ -1384,6 +1392,7 @@ impl PopupView {
                     .children(is_clear.then(|| div().flex_none().child(clear(&t))))
                     .children(count)
                     .children(local)
+                    .children(also)
                     .children(alerts)
                     // Last: they may come later, and nothing moves.
                     .children(worst)

@@ -35,6 +35,8 @@ const MARGIN: u32 = 18;
 /// How wide a space and the widest letter are: with less than that left of
 /// its column after a text, it may go on.
 const ONE_MORE: u32 = 7 + 12;
+/// How many kinds of rats are remembered, the last ones.
+const KNOWN: usize = 64;
 
 /// A name, as it's written in the client.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +73,9 @@ pub fn in_local(picture: &RgbImage, flag: &Flag, letters: &Letters) -> Option<Na
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Pilot(Flying),
-    /// A rat, a structure: its type isn't a ship.
+    /// An NPC, for sure.
+    Rat,
+    /// A structure, a drone: its type isn't a ship.
     Other,
     /// It couldn't be read.
     Unread,
@@ -118,10 +122,82 @@ impl Text {
 /// The entries on these rows of the overview.
 pub fn on_grid(picture: &RgbImage, rows: &[Flag], letters: &Letters, types: &Types) -> Vec<Entry> {
     let read: Vec<Vec<Text>> = rows.iter().map(|r| texts(picture, r, letters)).collect();
+    entries(&read, picture.width(), types)
+}
+
+/// The name and the type of an NPC, if that's what it is for sure. Both are
+/// the same, as far as there's room, and side by side: a pilot may be called
+/// like a rat, and so may the corporation, but the ship between them isn't.
+/// What belongs to somebody has tickers.
+fn rat<'a>(texts: &'a [Text], types: &Types) -> Option<[&'a Text; 2]> {
+    if texts.iter().any(|t| t.text.contains(['[', ']'])) {
+        return None;
+    }
+    let is_sure = |t: &&Text| t.sure && !t.is_number();
+    let is_ship = |t: &Text| !types.ships_from(&t.text).is_empty();
+    if texts.iter().filter(is_sure).any(is_ship) {
+        return None;
+    }
+    let mut pairs = texts.windows(2).map(|two| [&two[0], &two[1]]);
+    pairs.find(|[a, b]| {
+        is_sure(a)
+            && is_sure(b)
+            && (a.text.starts_with(&b.text) || b.text.starts_with(&a.text))
+            && [a, b].iter().all(|t| types.is_npcs_only(&t.text))
+    })
+}
+
+/// How rats seen before are written, and where. Looking for that is far
+/// quicker than reading, for the same ones are listed for minutes.
+#[derive(Default)]
+pub struct Rats(Vec<[(u32, String); 2]>);
+
+impl Rats {
+    /// As [`on_grid`].
+    pub fn on_grid(
+        &mut self,
+        picture: &RgbImage,
+        rows: &[Flag],
+        letters: &Letters,
+        types: &Types,
+    ) -> Vec<Entry> {
+        let known: Vec<bool> = rows.iter().map(|r| self.has(picture, r, letters)).collect();
+        let others = rows.iter().zip(&known).filter(|(_, known)| !**known);
+        let read: Vec<Vec<Text>> = others.map(|(r, _)| texts(picture, r, letters)).collect();
+        for both in read.iter().filter_map(|texts| rat(texts, types)) {
+            let both = both.map(|t| (t.start, t.text.clone()));
+            if !self.0.contains(&both) {
+                self.0.insert(0, both);
+                self.0.truncate(KNOWN);
+            }
+        }
+        let mut read = entries(&read, picture.width(), types).into_iter();
+        let each = known.into_iter().map(|known| match known {
+            true => Entry::Rat,
+            false => read.next().unwrap_or(Entry::Unread),
+        });
+        each.collect()
+    }
+
+    /// Whether this row is one of them, to the last letter.
+    fn has(&self, picture: &RgbImage, row: &Flag, letters: &Letters) -> bool {
+        // A text begins up to a pixel beside where it was read.
+        let is_at = |strip: &Strip, (x, text): &(u32, String)| {
+            (x.saturating_sub(1)..=x + 1).any(|x| letters.is_there(strip, text, x as usize, 0))
+        };
+        !self.0.is_empty()
+            && strips(picture, row, letters)
+                .iter()
+                .any(|(_, strip)| self.0.iter().any(|rat| rat.iter().all(|t| is_at(strip, t))))
+    }
+}
+
+/// The entries with these texts.
+fn entries(read: &[Vec<Text>], width: u32, types: &Types) -> Vec<Entry> {
     // Where the ships are in most rows, as a pilot may be called like one.
     let ships: Vec<Vec<(u32, u32)>> = (read.iter())
         .map(|texts| {
-            let limits = texts.iter().map(|t| limit(t, texts, picture.width()));
+            let limits = texts.iter().map(|t| limit(t, texts, width));
             let each = texts.iter().zip(limits).filter(|(t, _)| t.sure);
             each.filter_map(|(t, limit)| Some((t.start, ship(t, limit, types)?)))
                 .collect()
@@ -135,8 +211,11 @@ pub fn on_grid(picture: &RgbImage, rows: &[Flag], letters: &Letters, types: &Typ
     let column = ships.iter().flatten().map(|s| s.0);
     let column = column.max_by_key(|&at| (votes(at), at));
     let each = read.iter().zip(&ships);
-    each.map(|(texts, ships)| entry(texts, ships, column, picture.width()))
-        .collect()
+    each.map(|(texts, ships)| match rat(texts, types) {
+        Some(_) => Entry::Rat,
+        None => entry(texts, ships, column, width),
+    })
+    .collect()
 }
 
 fn entry(texts: &[Text], ships: &[(u32, u32)], column: Option<u32>, width: u32) -> Entry {
@@ -200,14 +279,19 @@ fn ship(text: &Text, limit: Option<u32>, types: &Types) -> Option<u32> {
     }
 }
 
-/// Where the text of a row of the overview stands. The row may reach down
-/// to a "y", or up to a "[": it's where one of its texts is read best.
-fn baseline(picture: &RgbImage, row: &Flag, letters: &Letters) -> Option<i64> {
+/// A row of the overview, for each line its text may stand on.
+fn strips(picture: &RgbImage, row: &Flag, letters: &Letters) -> Vec<(i64, Strip)> {
     let strips = (row.y + 9..=row.y + 12).filter_map(|y| {
         let (y, across) = (y.into(), (0, picture.width()));
         Some((y, Strip::new(picture, letters, y, across, OVERVIEW)?))
     });
-    let strips: Vec<(i64, Strip)> = strips.collect();
+    strips.collect()
+}
+
+/// Where the text of a row of the overview stands. The row may reach down
+/// to a "y", or up to a "[": it's where one of its texts is read best.
+fn baseline(picture: &RgbImage, row: &Flag, letters: &Letters) -> Option<i64> {
+    let strips = strips(picture, row, letters);
     // The narrowest first: it's the quickest. One may be an icon.
     let mut found = strips.first()?.1.stretches(APART);
     found.retain(|(from, to)| to - from >= SHORT);
@@ -368,7 +452,7 @@ mod tests {
     fn pilots_and_rats_on_grid() {
         let found = read(&[
             ["12 km", "Jane Example", "Sabre", "[JANE]", "[TEST]"],
-            ["48 km", "Guristas Spy", "Guristas Spy", "", ""],
+            ["48 km", "Centii Ravener", "Centii Ravener", "", ""],
             // Called like a ship, and in no alliance.
             ["1,204 m", "Loki", "Vexor", "[MADE.]", ""],
         ]);
@@ -386,10 +470,49 @@ mod tests {
             found,
             [
                 pilot("Sabre", "Jane Example", &["JANE", "TEST"]),
-                Entry::Other,
+                Entry::Rat,
                 pilot("Vexor", "Loki", &["MADE."]),
             ]
         );
+    }
+
+    #[test]
+    fn only_what_is_an_npc_for_sure_is_a_rat() {
+        let rows = [
+            ["12 km", "Centii Ravener", "Centii Ravener", "", ""],
+            // Cut, and wider in one column.
+            ["13 km", "Centum Slaughte", "Centum Slaughterer", "", ""],
+            ["40 km", "CONCORD Billboa", "CONCORD Billboa", "", ""],
+            // Pilots who are called like one, or like their ship.
+            ["48 km", "Centii Ravener", "Loki", "", ""],
+            ["48 km", "Centii Ravener", "Loki", "Centii Ravener", ""],
+            ["49 km", "Sabre", "Sabre", "", ""],
+            // A tower's type starts like this, too, and so does a drone's.
+            ["50 km", "True Sansha", "True Sansha", "", ""],
+            ["51 km", "Infiltrator II", "Infiltrator II", "", ""],
+            // Somebody's, and one of which only the name is there.
+            ["52 km", "Centus Overlord", "Centus Overlord", "[JANE]", ""],
+            ["53 km", "Centii Ravener", "", "", ""],
+        ];
+        let (picture, flags) = overview(&rows);
+        let is_rat =
+            |found: Vec<Entry>| -> Vec<bool> { found.iter().map(|e| *e == Entry::Rat).collect() };
+        let rats = [
+            true, true, true, false, false, false, false, false, false, false,
+        ];
+        assert_eq!(is_rat(read(&rows)), rats);
+        // The same once they're known.
+        let mut known = Rats::default();
+        let letters = letters(ANY);
+        for _ in 0..2 {
+            let found = known.on_grid(&picture, &flags, &letters, types());
+            assert_eq!(is_rat(found), rats);
+            assert_eq!(known.0.len(), 3);
+        }
+        assert!(known.has(&picture, &flags[0], &letters));
+        assert!(!known.has(&picture, &flags[3], &letters));
+        assert!(!known.has(&picture, &flags[4], &letters));
+        assert!(!known.has(&picture, &flags[9], &letters));
     }
 
     #[test]

@@ -97,6 +97,8 @@ struct Case {
     most: (Vec<Flying>, u32),
     /// Not only pilots are there.
     mixed: bool,
+    /// The most rats that any picture had.
+    rats: u32,
     /// Who they are, by the name read.
     who: HashMap<String, (u64, String, Sure)>,
     trouble: Option<Trouble>,
@@ -128,6 +130,7 @@ impl Case {
             }
         }
         self.mixed |= read.others > 0;
+        self.rats = self.rats.max(read.rats);
         self.trouble = match (&self.trouble, read.trouble) {
             // One good picture is enough.
             (_, None) => None,
@@ -178,6 +181,7 @@ impl Case {
             ships: unknown.iter().filter_map(|p| p.ship).collect(),
             seen,
             others,
+            rats: self.rats,
             is_last,
         }
     }
@@ -228,6 +232,7 @@ impl Finder {
                     named: Vec::new(),
                     most: Default::default(),
                     mixed: false,
+                    rats: 0,
                     who: HashMap::new(),
                     trouble: Some(Trouble::Nothing),
                     end: at + READ_FOR + LATE,
@@ -275,9 +280,10 @@ impl Finder {
         });
     }
 
-    /// The names of the alerts of `watch` that aren't settled.
+    /// The names of the alerts of `watch` that aren't settled, and are to be.
     fn open(&self, watch: Watch) -> impl Iterator<Item = (&Case, &Name, &Flying)> {
-        let cases = self.cases.iter().filter(move |c| c.told.watch == watch);
+        let is_asked = move |c: &&Case| c.told.watch == watch && c.told.names;
+        let cases = self.cases.iter().filter(is_asked);
         cases.flat_map(|case| {
             let open = case.named.iter();
             let open = open.filter(|(name, _)| !case.who.contains_key(&name.text));
@@ -405,7 +411,7 @@ impl Finder {
         for case in &mut self.cases {
             let before = self.before.get(&case.told.about());
             let report = case.report(before, over.is_some_and(|now| now >= case.end));
-            let says = !report.seen.is_empty() || !report.ships.is_empty();
+            let says = !report.seen.is_empty() || !report.ships.is_empty() || report.rats > 0;
             if says && case.sent.as_ref() != Some(&report) {
                 case.sent = Some(report.clone());
                 reports.push(report);
@@ -489,6 +495,7 @@ mod tests {
             time: 100,
             count,
             what: format!("{count} hostiles"),
+            names: true,
             because: Vec::new(),
             grows: false,
             held_back: false,
@@ -600,6 +607,22 @@ mod tests {
         let rats = Read { others: 3, ..read };
         let report = see(&mut finder, &told(2, Watch::Grid, 18), &rats, &eve).unwrap();
         assert_eq!(report.others, 1);
+    }
+
+    #[test]
+    fn nobody_is_asked_about_where_names_are_not_wanted() {
+        let (eve, mut finder) = (eve(), Finder::default());
+        let mut told = Told::clone(&told(1, Watch::Grid, 5));
+        told.names = false;
+        let read = Read {
+            pilots: vec![flying("Jane Example", true, Some(587), &["JANE"])],
+            others: 4,
+            rats: 3,
+            ..Read::default()
+        };
+        let report = see(&mut finder, &Arc::new(told), &read, &eve).unwrap();
+        assert!(report.seen.is_empty() && eve.asked.borrow().is_empty());
+        assert_eq!((report.others, report.rats), (1, 3));
     }
 
     #[test]

@@ -18,8 +18,10 @@ use crate::panel::theme::{size, text};
 const LOCAL_HELP: &str = "Counts red, orange, yellow and teal flags in Local. Neutrals are white \
                           and aren't counted, unless you give them a colour in EVE's overview \
                           settings.";
-const GRID_HELP: &str = "Counts ships and rats alike, whatever their colour, while a tab that \
-                         alerts is selected.";
+const GRID_HELP: &str = "Counts ships, and rats if they're ticked, whatever their colour, while a \
+                         tab that alerts is selected.";
+const RATS_HELP: &str =
+    "Needs EVE in English, at 100% UI Scaling, and the overview's Name and Type columns.";
 
 const NAMES_HELP: &str =
     "Reads the names of those an alert is about from the client's picture, and the ships on the \
@@ -74,7 +76,10 @@ impl Editor {
                 .child(check.disabled(off))
                 .child(HelpIcon::new((label, 1usize), help));
             ticks = ticks.child(check).when(ticked, |s| {
-                let watched = self.watched(watch, cx);
+                let mut watched = self.watched(watch, cx);
+                if watch == Watch::Grid {
+                    watched.extend(self.rats(d, cx));
+                }
                 let under = column(size::S8).pl(size::S24).pt(size::S4).pb(size::S16);
                 s.when(!watched.is_empty(), |s| s.child(under.children(watched)))
             });
@@ -143,6 +148,23 @@ impl Editor {
                     s.change(|d| d.sort = Some(Sort::ALL[i]), cx);
                 });
             })
+    }
+
+    /// Whether rats set it off as well.
+    fn rats(&self, d: &Draft, cx: &Context<Self>) -> Vec<AnyElement> {
+        let counts = !d.threat.no_rats;
+        let check = self.flag("Rats", counts, |d, on| d.threat.no_rats = !on);
+        let check = row().child(check).child(HelpIcon::new("rats", RATS_HELP));
+        let untold = !counts && self.shared.regions.read(cx).seen.rats_untold;
+        let untold = untold.then(|| {
+            let says = "Rats can't be told apart, so they alert as well.";
+            let note = Note::new(says, Tone::Negative).dense();
+            div().pl(size::S24).child(note).into_any_element()
+        });
+        [check.into_any_element()]
+            .into_iter()
+            .chain(untold)
+            .collect()
     }
 
     /// What `watch` still needs, to be set here. Once it's set up, where
