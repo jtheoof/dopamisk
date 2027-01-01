@@ -47,6 +47,10 @@ const HOPELESS: f32 = 150.0;
 /// taken as read.
 const MISFIT: f32 = 20.0;
 const DOUBT: f32 = 60.0;
+/// A letter looked for is there when its pixels are less than this far off,
+/// and cost less than this share of what they do with nothing there.
+const FITS: f32 = 12.0;
+const BETTER: f32 = 0.36;
 
 /// Letters up to this size are drawn: twice those at 100% UI scale...
 const BIGGEST: f32 = 28.0;
@@ -504,6 +508,48 @@ impl Letters {
     }
 }
 
+/// To look for a known text, over whatever is behind it.
+impl Letters {
+    /// How wide `text` is.
+    pub fn wide(&self, text: &str) -> u32 {
+        let advance = |c| self.glyph(c).map_or(0, |g| g.advance);
+        text.chars().map(advance).sum::<usize>() as u32
+    }
+
+    fn glyph(&self, letter: char) -> Option<&Glyph> {
+        self.glyphs.iter().find(|g| g.letter == letter)
+    }
+
+    /// Whether all but `most` letters of `text` are in `strip`, the first
+    /// one at column `x`.
+    pub fn is_there(&self, strip: &Strip, text: &str, mut x: usize, most: usize) -> bool {
+        let mut missing = 0;
+        for letter in text.chars() {
+            let Some(g) = self.glyph(letter) else {
+                return false;
+            };
+            let width = g.advance;
+            if x + width > strip.width {
+                return false;
+            }
+            if letter != ' ' {
+                let cost = |g| self.cost(strip, x, width, g, None, f32::INFINITY);
+                let drawn = cost(Some(g));
+                let pixels = (width * strip.rows) as f32;
+                let fits = (drawn / pixels).sqrt() * SPREAD < FITS;
+                if !(fits && drawn < cost(None) * BETTER) {
+                    missing += 1;
+                }
+                if missing > most {
+                    return false;
+                }
+            }
+            x += width;
+        }
+        true
+    }
+}
+
 /// For tests, whose pictures are drawn with the same letters.
 #[cfg(test)]
 impl Letters {
@@ -523,12 +569,6 @@ impl Letters {
             let (dx, dy) = ((i / strip.rows) as u32, (i % strip.rows) as u32);
             picture.put_pixel(x + dx, top + dy, image::Rgb(pixel.map(|v| v as u8)));
         }
-    }
-
-    /// How wide `text` is.
-    pub fn wide(&self, text: &str) -> u32 {
-        let advance = |c| self.glyphs.iter().find(|g| g.letter == c).unwrap().advance;
-        text.chars().map(advance).sum::<usize>() as u32
     }
 
     pub fn draw(&self, strip: &mut Strip, text: &str, mut x: usize) {

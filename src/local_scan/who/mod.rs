@@ -10,9 +10,11 @@
 //! - `letters` reads a line of the client's text.
 //! - `rows` knows where the names are, and the ships.
 //! - `find` tells who they are, and who of them is new.
+//! - `nothing` isn't about who: it tells the count that a list is empty.
 
 mod find;
 pub mod letters;
+pub mod nothing;
 pub mod rows;
 
 use std::collections::{HashMap, HashSet};
@@ -358,6 +360,12 @@ impl Feed {
     }
 }
 
+/// The file of the font the client writes with.
+pub fn font() -> anyhow::Result<Vec<u8>> {
+    let path = crate::eve_fonts::resolve("evesansneue-regular")?;
+    Ok(std::fs::read(path)?)
+}
+
 /// The letters of Local's names, and those of the overview.
 struct Fonts {
     local: Letters,
@@ -371,9 +379,7 @@ impl Fonts {
     }
 
     fn read() -> Option<Fonts> {
-        let path = crate::eve_fonts::resolve("evesansneue-regular");
-        let font = path.and_then(|p| Ok(std::fs::read(p)?));
-        let font = font.map_err(|e| eprintln!("Threats: can't read names: {e:#}"));
+        let font = font().map_err(|e| eprintln!("Threats: can't read names: {e:#}"));
         Fonts::of(&font.ok()?)
     }
 

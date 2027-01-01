@@ -30,6 +30,10 @@
 //!   lifts it to entry brightness (212 seen, entries are about 232). The
 //!   icon and distance are sharp there: a bright hull behind the window,
 //!   often blurred, doesn't pass for them.
+//! - All the same, a jagged hull, a menu or a label in space over the list
+//!   can look like rows. So where this finds entries, the scanner looks for
+//!   "Nothing Found" itself, and with it there, there are none (see
+//!   `who::nothing`).
 
 use image::RgbImage;
 
@@ -521,7 +525,7 @@ fn bands(rows: std::ops::Range<u32>, mut is_text: impl FnMut(u32) -> bool) -> Ve
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use image::Rgb;
 
@@ -580,7 +584,7 @@ mod tests {
 
     /// A 300-wide overview: tabs "Combat" at 20, "Targets" at 130, the
     /// line under `selected` (0 or 1), the header, and `rows` entries.
-    fn overview(selected: u32, rows: u32) -> RgbImage {
+    pub fn overview(selected: u32, rows: u32) -> RgbImage {
         let mut img = RgbImage::from_pixel(300, 250, SPACE);
         glyphs(&mut img, 20, 10, &COMBAT, RED);
         glyphs(&mut img, 130, 10, &COMBAT, YELLOW);

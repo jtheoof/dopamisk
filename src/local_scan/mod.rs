@@ -51,6 +51,8 @@ pub mod systems;
 #[cfg(unix)]
 pub mod who;
 
+#[cfg(unix)]
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,6 +73,8 @@ use crate::notify::{self, Urgency};
 use alerts::{Alerts, Baseline, Client, Samples, HOLD};
 use judge::Judge;
 use systems::SystemTracker;
+#[cfg(unix)]
+use who::nothing::Nothing;
 
 /// How often each system's Local is captured (one of its clients at a
 /// time, in turn), plus up to `JITTER_MS`. Often enough that a blinking flag
@@ -722,6 +726,9 @@ struct Scanner {
     /// Reads the names, apart.
     #[cfg(unix)]
     who: who::Feed,
+    /// Tells an empty overview. Loaded when there's first something on one.
+    #[cfg(unix)]
+    nothing: OnceCell<Option<Nothing>>,
 }
 
 impl Scanner {
@@ -740,6 +747,8 @@ impl Scanner {
             turns: HashMap::new(),
             #[cfg(unix)]
             who: who::Feed::default(),
+            #[cfg(unix)]
+            nothing: OnceCell::new(),
         }
     }
 
@@ -1136,6 +1145,9 @@ impl Scanner {
             .as_ref()
             .zip(at)
             .map(|(image, at)| overview::read(image, at));
+        #[cfg(unix)]
+        let reading = (crop.image.as_ref().zip(reading))
+            .map(|(image, r)| without_lookalikes(image, r, &self.nothing));
         let marks: Option<Vec<detect::Flag>> = crop
             .image
             .as_ref()
@@ -1458,6 +1470,22 @@ fn to_client(f: &detect::Flag, (sx, sy): (f32, f32)) -> [f32; 4] {
     ]
 }
 
+/// `reading` without its entries when the overview says that there are none.
+#[cfg(unix)]
+fn without_lookalikes(
+    image: &RgbImage,
+    mut reading: overview::Reading,
+    nothing: &OnceCell<Option<Nothing>>,
+) -> overview::Reading {
+    if let overview::Reading::Tab { line, entries } = &mut reading {
+        let says_so = || nothing.get_or_init(Nothing::load).as_ref();
+        if !entries.is_empty() && says_so().is_some_and(|n| n.is_in(image, line)) {
+            entries.clear();
+        }
+    }
+    reading
+}
+
 /// What an overview reading found, as boxes in its crop: the selected
 /// tab's line, then each entry across the crop's `width`.
 fn overview_marks(reading: &overview::Reading, width: u32) -> Vec<detect::Flag> {
@@ -1695,6 +1723,50 @@ fn draw_box(img: &mut RgbImage, f: &detect::Flag) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use who::nothing::tests as written;
+
+    /// How many entries an overview has, without EVE's font and with one.
+    #[cfg(unix)]
+    fn counts(picture: &RgbImage) -> [usize; 2] {
+        [None, Some(written::nothing())].map(|nothing| {
+            let reading = overview::read(picture, None);
+            match without_lookalikes(picture, reading, &OnceCell::from(nothing)) {
+                overview::Reading::Tab { entries, .. } => entries.len(),
+                overview::Reading::NoTab => panic!("no tab"),
+            }
+        })
+    }
+
+    /// Streaks and specks behind the window, below the tabs.
+    #[cfg(unix)]
+    fn busy(mut picture: RgbImage) -> RgbImage {
+        for (x, y, p) in picture.enumerate_pixels_mut().filter(|p| p.1 > 34) {
+            let speck = (x * 7 + y * 31) % 211 == 0;
+            let light = (x + 2 * y) / 9 % 5 * 6 + if speck { 90 } else { 0 };
+            p.0 = p.0.map(|v| v.saturating_add(light as u8));
+        }
+        picture
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_found_means_no_entries() {
+        for scene in [|p| p, busy] {
+            // What looks like a row, and is one without the text.
+            let mut picture = scene(overview::tests::overview(0, 1));
+            assert_eq!(counts(&picture), [1, 1]);
+            written::write(&mut picture, 30);
+            assert_eq!(counts(&picture), [1, 0]);
+            // Half of the text covered: it's not sure.
+            for (_, _, p) in (picture.enumerate_pixels_mut())
+                .filter(|(x, y, _)| *x > 140 && (82..110).contains(y))
+            {
+                p.0 = [40, 40, 40];
+            }
+            assert_eq!(counts(&picture), [1, 1]);
+        }
+    }
 
     fn tab(name: &str, label: overview::Label, alert: bool, version: u32) -> OverviewTab {
         OverviewTab {
