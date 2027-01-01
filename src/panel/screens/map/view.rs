@@ -4,7 +4,7 @@
 //! which can be moved anywhere on it.
 //!
 //! Drag or the arrows move the map, the wheel or + and - zoom, Space or 0
-//! shows all of it, Enter where the character followed is (`follow`), F
+//! shows all of it, Enter where the character chosen beside Follow is (`follow`), F
 //! turns following on and off, Escape puts back the button being dragged,
 //! else closes the popups, then lets go of the system picked, Ctrl+F
 //! searches. On Regions (`regions`) the arrows go from one to the
@@ -95,7 +95,7 @@ const ZOOM: f32 = 1.25;
 /// How far the wheel turns, in pixels, for the map to be e times bigger.
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
-    Space or 0 shows all of it. In a row per jump, zoom in before you move it. Enter shows where the character you follow is (your main unless you chose another), F turns following on and off, Ctrl+F searches, Esc closes the cards \
+    Space or 0 shows all of it. In a row per jump, zoom in before you move it. Enter shows where the character chosen beside Follow is, also with Follow off, F turns following on and off, Ctrl+F searches, Esc closes the cards \
     that opened by themselves, then the one of the system you picked, then the Intel list. \
     Click a system for its card, or a region's name to open it. On Regions, the arrow keys choose one \
     and Enter opens it. Right click a system, or press \
@@ -712,7 +712,7 @@ impl MapView {
             "-" => self.zoom(1.0 / ZOOM, None, cx),
             "0" => self.fit(cx),
             // A button or a row over the map takes these for itself.
-            "enter" if self.focus.is_focused(window) => self.focus_main(cx),
+            "enter" if self.focus.is_focused(window) => self.focus_current(cx),
             "space" if self.focus.is_focused(window) => self.fit(cx),
             "f" => {
                 let follow = !self.state.read(cx).about.follows();
@@ -735,10 +735,11 @@ impl MapView {
         self.look(fit, cx);
     }
 
-    /// Show where the main is, in the middle of what nothing covers.
-    fn focus_main(&mut self, cx: &mut Context<Self>) {
+    /// Show where the one chosen beside Follow is, in the middle of what nothing
+    /// covers.
+    fn focus_current(&mut self, cx: &mut Context<Self>) {
         let aside = self.middle_aside(cx);
-        (self.state).update(cx, |map, cx| map.focus_main(aside, cx));
+        (self.state).update(cx, |map, cx| map.focus_current(aside, cx));
     }
 
     /// How far left and up of the window's middle that of what nothing
@@ -1669,11 +1670,15 @@ impl MapView {
         Some(list)
     }
 
-    /// Where the main is, and all of the chart: at the bottom right, left
+    /// Where the one chosen beside Follow is, and all of the chart: at the bottom right, left
     /// of the list.
     fn buttons(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
-        let lost = self.state.read(cx).lost(cx);
-        let label = "Focus Current Location";
+        let map = self.state.read(cx);
+        let lost = map.lost(map.whom(), cx);
+        let label = match map.current(cx) {
+            Some((name, _)) if lost.is_none() => format!("Focus Current Location: {name}"),
+            _ => "Focus Current Location".into(),
+        };
         let said = match &lost {
             Some(why) => format!("{label}: {why}"),
             None => format!("{label} (Enter)"),
@@ -1691,7 +1696,7 @@ impl MapView {
             .bare()
             .disabled(lost.is_some())
             .tip(said)
-            .on_click(press(Self::focus_main));
+            .on_click(press(Self::focus_current));
         let map = self.state.read(cx);
         let fit_says = match map.shows_regions() {
             true => "Fit to Window: all regions are in view",
@@ -2488,7 +2493,7 @@ impl MapView {
             .children(list)
             .when(lost, |d| {
                 let why = map
-                    .lost(cx)
+                    .lost(map.chosen(), cx)
                     .map(|why| format!("{why} "))
                     .unwrap_or_default();
                 let said = format!("{why}Type a system above to see what's around it.");
