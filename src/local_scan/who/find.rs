@@ -495,6 +495,7 @@ mod tests {
             time: 100,
             count,
             what: format!("{count} hostiles"),
+            rats: 0,
             names: true,
             because: Vec::new(),
             grows: false,

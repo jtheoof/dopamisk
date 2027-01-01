@@ -3,12 +3,11 @@
 //! happens by the alerts, asks what my characters fly, and copies the texts.
 //! Nothing is sent, and no client is given a key or a click.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{prelude::*, App, ClipboardItem, Context, Entity, Subscription, Task};
+use gpui::{prelude::*, App, Context, Entity, Subscription, Task};
 
+use super::copying::{Copying, Of};
 use super::crew::Crew;
 use super::intel::Intel;
 use super::kit::Act;
@@ -19,7 +18,6 @@ use crate::eve_data::universe;
 use crate::eve_focus::{self, Front};
 use crate::eve_login::{Known as LoggedIn, Reach, Use};
 use crate::intel::positions::now;
-use crate::scanner::clipboard::{Asking, Put};
 use crate::tackled::held::{exactly, Held};
 use crate::tackled::message::{self, fill, To};
 use crate::tackled::{Holder, New, Stage, Tackle, Tackled as Settings, Tackles, Warning, LATELY};
@@ -41,19 +39,14 @@ pub struct Tackled {
     sample: Option<Tackle>,
     /// What the cards say now, the one that's nearest the edge first.
     cards: Vec<Warning>,
-    /// How many texts were copied for a tackle, here or in the Intel Scanner. What
-    /// takes longer to make mustn't take their place on the clipboard.
-    texts: Arc<AtomicUsize>,
-    /// Whose text was copied last, which, and how far its button is.
-    copied: Option<(String, To, Act)>,
+    /// What puts the texts on the clipboard.
+    copying: Entity<Copying>,
     /// Whose other texts for Discord are listed.
     listed: Option<String>,
     /// What was said last of those the intel has, to tell when it changes.
     said: Vec<(String, String)>,
     /// The link to a D-Scan the player shared, of whose tackle, and when.
     dscan: Option<Shared>,
-    /// The way to the clipboard for a window that never has the focus.
-    clipboard: Option<Asking>,
     tick: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -88,6 +81,7 @@ impl Tackled {
         intel: &Entity<Intel>,
         logins: &Entity<Logins>,
         crew: &Entity<Crew>,
+        copying: &Entity<Copying>,
         cx: &mut App,
     ) -> Entity<Self> {
         cx.new(|cx| Tackled {
@@ -98,12 +92,10 @@ impl Tackled {
             tackles: Tackles::default(),
             sample: None,
             cards: Vec::new(),
-            texts: Arc::default(),
-            copied: None,
+            copying: copying.clone(),
             listed: None,
             said: Vec::new(),
             dscan: None,
-            clipboard: None,
             tick: None,
             _subs: vec![
                 cx.observe(store, |this: &mut Self, _, cx| {
@@ -114,6 +106,8 @@ impl Tackled {
                 }),
                 // What they fly came, or somebody else's client is in front.
                 cx.observe(crew, |this, _, cx| this.look(cx)),
+                // A button says something else.
+                cx.observe(copying, |_, _, cx| cx.notify()),
             ],
         })
     }
@@ -165,7 +159,9 @@ impl Tackled {
         let system = self.system_of(pilot, cx);
         let new = self.tackles.held(pilot, who, system, now);
         if new.is_some() {
-            self.copied.take_if(|(whose, ..)| whose == pilot);
+            self.copying.update(cx, |c, _| {
+                c.forget(|of| matches!(of, Of::Tackle(whose, _) if whose == pilot));
+            });
         }
         self.look(cx);
         Told {
@@ -274,7 +270,9 @@ impl Tackled {
         let known = &self.logins.read(cx).known;
         let with_ship = *known != LoggedIn::Unread && Reach::of(known, Use::Ship).anybody();
         self.sample = Some(Tackle::sample(&config.characters, with_ship, now()));
-        self.copied = None;
+        self.copying.update(cx, |c, _| {
+            c.forget(|of| matches!(of, Of::Tackle(..)));
+        });
         self.look(cx);
         cx.notify();
     }
@@ -324,10 +322,6 @@ impl Tackled {
         });
     }
 
-    pub fn use_clipboard(&mut self, clipboard: Asking) {
-        self.clipboard = Some(clipboard);
-    }
-
     /// The user's text for it, with what's known.
     pub fn message(&self, known: &message::Known, to: To, cx: &App) -> String {
         fill(self.template(to, cx), known, to)
@@ -373,16 +367,10 @@ impl Tackled {
         cx.notify();
     }
 
-    /// See the field.
-    pub fn texts(&self) -> Arc<AtomicUsize> {
-        self.texts.clone()
-    }
-
     /// How far the button is that copies that of `pilot`.
-    pub fn copied(&self, pilot: &str, to: To) -> Act {
-        let copied = self.copied.as_ref();
-        let copied = copied.filter(|(whose, which, _)| whose == pilot && *which == to);
-        copied.map(|(.., act)| *act).unwrap_or_default()
+    pub fn copied(&self, pilot: &str, to: To, cx: &App) -> Act {
+        let of = Of::Tackle(pilot.to_string(), to);
+        self.copying.read(cx).act(&of)
     }
 
     /// Put its message on the clipboard, for the player to paste.
@@ -396,27 +384,8 @@ impl Tackled {
         let dscan = self.dscan.as_ref().filter(|d| d.is_of(held));
         let dscan = dscan.map(|d| d.link.clone());
         let text = fill(template, &held.known(dscan, now), to);
-        let asking = self.clipboard.clone();
-        let words = text.clone();
-        let put = cx.background_spawn(async move {
-            asking.is_some_and(|a| a.put(Put::Text(words.as_str().into())).is_ok())
-        });
-        self.texts.fetch_add(1, Ordering::Relaxed);
-        let pilot = held.pilot().to_string();
-        let act = self.copied(&pilot, to).begin();
-        self.copied = Some((pilot.clone(), to, act));
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let done = put.await;
-            let _ = this.update(cx, |t, cx| {
-                if !done {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                }
-                t.copied = Some((pilot, to, Act::done()));
-                cx.notify();
-            });
-        })
-        .detach();
+        let of = Of::Tackle(held.pilot().to_string(), to);
+        self.copying.update(cx, |c, cx| c.put(of, text, cx));
     }
 
     /// As a click on their preview: only the focus goes there.

@@ -7,6 +7,7 @@
 //! numbers, which are all that a link is made from.
 
 pub mod card;
+pub mod copied;
 #[cfg(unix)]
 pub mod sighted;
 
@@ -91,6 +92,8 @@ pub struct Notification {
     /// An intel website to log in to again, by its source's ID: the card
     /// leads there.
     pub website: Option<String>,
+    /// How many are on grid for all that's known, without the rats.
+    pub on_grid: Option<u32>,
 }
 
 /// The nearest of my characters to what a notification is about, or the
@@ -156,6 +159,7 @@ impl Notification {
             facts: Vec::new(),
             good: false,
             website: None,
+            on_grid: None,
         }
     }
 

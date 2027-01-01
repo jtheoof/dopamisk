@@ -29,7 +29,7 @@ fn copy(held: &Held, to: To, icon: bool, shared: &Shared, cx: &App) -> Button {
         To::Fleet => ("fleet", "Copy for Fleet", "Paste it in fleet chat"),
         To::Discord => ("discord", "Copy for Discord", "Paste it in Discord"),
     };
-    let act = shared.tackled.read(cx).copied(held.pilot(), to);
+    let act = shared.tackled.read(cx).copied(held.pilot(), to, cx);
     let (tackled, of) = (shared.tackled.clone(), held.clone());
     let id = format!("copy-{id}-{}", held.pilot());
     Button::new(gpui::ElementId::Name(id.into()), label)

@@ -12,6 +12,7 @@ use gpui::{prelude::*, App, Context, Entity, Global, QuitMode, Window, WindowId}
 use gpui_base::{set_reduce_motion_preference, ReduceMotionPreference};
 
 use super::contracts::Contracts;
+use super::copying::Copying;
 use super::crew::Crew;
 use super::dock::Dock;
 use super::eve_notifications::EveNotifications;
@@ -177,8 +178,10 @@ impl Panel {
         let crew = Crew::start(&store, &mining, &logins, !alone, cx);
         let waypoints = Waypoints::new(&intel, cx);
         let lineup = Lineup::start(&store, &logins, &intel, cx);
+        let copying = cx.new(|_| Copying::default());
         let shared = Shared {
-            tackled: Tackled::start(&store, &intel, &logins, &crew, cx),
+            tackled: Tackled::start(&store, &intel, &logins, &crew, &copying, cx),
+            copying,
             crew,
             store: store.clone(),
             live,

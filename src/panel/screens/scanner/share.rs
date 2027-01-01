@@ -95,7 +95,7 @@ impl Scanner {
     /// Whether what's being made from now on may go to the clipboard: not in the
     /// place of a call for help that was copied meanwhile.
     fn unless_a_text_is_copied(&self, cx: &App) -> impl Fn() -> bool + Send + Clone + 'static {
-        let texts = self.shared.tackled.read(cx).texts();
+        let texts = self.shared.copying.read(cx).texts();
         let before = texts.load(Ordering::Relaxed);
         move || texts.load(Ordering::Relaxed) == before
     }
