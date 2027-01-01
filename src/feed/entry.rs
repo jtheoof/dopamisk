@@ -26,6 +26,8 @@ pub enum Kind {
     Own,
     /// EVE notified my characters of it.
     Eve,
+    /// A sovereignty timer that an alert asked for.
+    Sovereignty,
     /// Dopamisk saw somebody in my own client.
     Threat,
     /// Dopamisk says it of itself.
@@ -285,6 +287,7 @@ impl Entry {
                 Origin::Game => Kind::Own,
                 Origin::Local | Origin::Grid => Kind::Threat,
                 Origin::Eve => Kind::Eve,
+                Origin::Sovereignty => Kind::Sovereignty,
                 Origin::Dopamisk => Kind::Dopamisk,
             },
             What::Threat(_) => Kind::Threat,

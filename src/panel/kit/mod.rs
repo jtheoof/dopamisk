@@ -153,6 +153,8 @@ pub mod icons {
     pub const PILOT: IconName = IconName::User;
     pub const SHIP: IconName = IconName::Rocket;
     pub const MINING: IconName = IconName::Pickaxe;
+    /// A Sovereignty Hub that's fought over, or will be.
+    pub const CONTESTED: IconName = IconName::Flag;
     pub const PASTE: IconName = IconName::ClipboardPaste;
     /// A website that tells of mining sites.
     pub const GLOBE: IconName = IconName::Globe;
@@ -341,6 +343,7 @@ pub mod assets {
             Orbit,
             Rocket,
             Pickaxe,
+            Flag,
             Power,
             Info,
             ClipboardPaste,

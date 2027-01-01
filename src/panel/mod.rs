@@ -22,6 +22,7 @@
 //!   Window.
 //! - `lineup`: the order of the player's characters, in every list of them.
 //! - `logins`: who is logged in with EVE, and logging in and out.
+//! - `timers`: the timers of Sovereignty Hubs, while something needs them.
 //! - `structures`: the structures of the systems looked at on the map.
 //! - `waypoints`: setting destinations in the game, and how it went.
 //! - `places`: what my characters have where, for the map.
@@ -126,6 +127,7 @@ pub mod store;
 mod structures;
 mod tackled;
 mod theme;
+mod timers;
 pub mod tokens;
 mod waypoints;
 mod windows;

@@ -18,9 +18,12 @@ use std::collections::HashSet;
 use super::draft::{split, typed, Draft, Kind, Step};
 use super::popup::Popups;
 use super::{is_narrow, room, Alerts, Page};
-use crate::alerts::rules::{duration, Cause, Happening, MiningEvent, Near, Reported, Sees};
+use crate::alerts::rules::{
+    duration, Area, Cause, Happening, MiningEvent, Near, Reported, Sees, TimerEvent,
+};
 use crate::alerts::sound;
 use crate::eve_data;
+use crate::eve_data::universe::Space;
 use crate::eve_login::{Known, Reach, Use};
 use crate::eve_notifications::kinds::{Group, Pick};
 use crate::local_scan;
@@ -60,6 +63,12 @@ const EVERY_HELP: &str = "Only the time your characters mine counts, for all of 
 const URGENCY_HELP: &str = "How the desktop shows it. Critical usually stays until dismissed and \
                             gets through Do Not Disturb; Low and Normal usually close after a \
                             few seconds and are held back by Do Not Disturb.";
+
+/// How long before the start of a fight, in seconds.
+const BEFORE: [u32; 6] = [600, 900, 1800, 3600, 7200, 21600];
+
+const SOVEREIGNTY_HELP: &str = "EVE lists the timers of all Sovereignty Hubs, and no login is \
+                                needed. It doesn't tell who attacks or who won.";
 
 /// Over the kinds there are.
 pub const PICK: &str = "Pick what should set off the new alert.";
@@ -104,6 +113,11 @@ pub struct Editor {
     from: Choices<Choice<u32>>,
     to: Choices<Choice<u32>>,
     class: Choices<Choice<String>>,
+    area: Choices<Choice<Area>>,
+    /// How long before the start, in seconds.
+    before: Choices<Choice<u32>>,
+    region: Choices<Choice<String>>,
+    alliances: Entity<InputState>,
     hostiles: Choices<Choice<u32>>,
     channel: Choices<Choice<Option<String>>>,
     over: Choices<Choice<u32>>,
@@ -203,18 +217,26 @@ impl Editor {
                     Near::System(typed.trim().to_string())
                 }
             };
-            this.change(cx, |d| d.intel.near = near);
+            this.change(cx, |d| d.place_mut().near = near);
         });
         subs.push(sub);
         let from = choices!(|d: &mut Draft, n: u32| {
-            d.intel.from = n;
-            d.intel.to = d.intel.to.max(n);
+            let place = d.place_mut();
+            place.from = n;
+            place.to = place.to.max(n);
         });
         let to = choices!(|d: &mut Draft, n: u32| {
-            d.intel.to = n;
-            d.intel.from = d.intel.from.min(n);
+            let place = d.place_mut();
+            place.to = n;
+            place.from = place.from.min(n);
         });
         let class = choices!(|d: &mut Draft, class: String| d.intel.ship_classes.push(class));
+        let area = choices!(|d: &mut Draft, area| d.sovereignty.area = area);
+        let before = choices!(|d: &mut Draft, secs: u32| d.sovereignty.minutes = secs / 60);
+        let (region, sub) = Choices::searched(window, cx, |this: &mut Self, region, _, cx| {
+            this.change(cx, |d| d.sovereignty.regions.push(region));
+        });
+        subs.push(sub);
         let hostiles = choices!(|d: &mut Draft, n: u32| d.watchers.hostiles = n);
         let channel = choices!(|d: &mut Draft, channel| d.chat.channel = channel);
         let over = choices!(|d: &mut Draft, secs| d.game.over_secs = secs);
@@ -236,8 +258,9 @@ impl Editor {
             }};
         }
         let pilots = input!(|d: &mut Draft, text| d.intel.pilots = split(text));
+        let alliances = input!(|d: &mut Draft, text| d.sovereignty.alliances = split(text));
         let system = input!(|d: &mut Draft, text: &str| {
-            if let Near::System(name) = &mut d.intel.near {
+            if let Near::System(name) = &mut d.place_mut().near {
                 *name = text.trim().to_string();
             }
         });
@@ -277,6 +300,10 @@ impl Editor {
             from,
             to,
             class,
+            area,
+            before,
+            region,
+            alliances,
             hostiles,
             channel,
             over,
@@ -395,13 +422,14 @@ impl Editor {
         let some = some.filter(|g| d.eve.how_much(Pick::Group(*g)).is_none());
         self.eve_open = some.collect();
         let some = |text: &Option<String>| text.clone().unwrap_or_default();
-        let system = match &d.intel.near {
+        let system = match &d.place().near {
             Near::System(name) => name.clone(),
             _ => String::new(),
         };
         for (input, text) in [
             (&self.pilots, d.intel.pilots.join(", ")),
             (&self.system, system),
+            (&self.alliances, d.sovereignty.alliances.join(", ")),
             (&self.opponent, some(&d.in_game().name)),
             (&self.decloaked, d.in_game().decloaked_not_by.join(", ")),
             (&self.sender, some(&d.chat.sender)),
@@ -431,7 +459,7 @@ impl Editor {
         let mut names: Vec<String> = places.iter().map(|(name, _)| name.clone()).collect();
         let config = self.shared.config(cx);
         names.extend(config.characters.iter().cloned());
-        let place = match &d.intel.near {
+        let place = match &d.place().near {
             Near::AnyCharacter => Place::AnyCharacter,
             Near::System(_) => Place::System,
             Near::Character(name) => {
@@ -450,9 +478,23 @@ impl Editor {
         places.extend(names.into_iter().map(name));
         self.near.set(places, Some(&place), window, cx);
         self.from
-            .set(jumps(d.intel.from), Some(&d.intel.from), window, cx);
+            .set(jumps(d.place().from), Some(&d.place().from), window, cx);
         self.to
-            .set(jumps(d.intel.to), Some(&d.intel.to), window, cx);
+            .set(jumps(d.place().to), Some(&d.place().to), window, cx);
+
+        let asks = &d.sovereignty;
+        let areas = Area::ALL.map(|a| Choice::new(a, a.label()));
+        self.area.set(areas.into(), Some(&asks.area), window, cx);
+        let before = asks.minutes() * 60;
+        self.before
+            .set(durations(&BEFORE, before), Some(&before), window, cx);
+        let regions = eve_data::universe().regions.iter();
+        let regions = regions.filter(|r| r.space() == Space::Known);
+        let regions = regions.filter(|r| !asks.regions.contains(&r.name));
+        let mut regions: Vec<String> = regions.map(|r| r.name.clone()).collect();
+        regions.sort();
+        let regions = regions.into_iter().map(|r| Choice::new(r.clone(), r));
+        self.region.set(regions.collect(), None, window, cx);
 
         let classes = eve_data::types().ship_classes();
         let left = classes
@@ -555,6 +597,7 @@ impl Editor {
             Some(Kind::Game) => self.game(d, narrow, cx),
             Some(Kind::Chat) => self.chat(d, narrow),
             Some(Kind::Mining) => self.mining(d, cx),
+            Some(Kind::Sovereignty) => self.sovereignty(d, narrow),
             Some(Kind::Threat) => self.threat(d, narrow, cx),
             Some(Kind::Eve) => self.eve(d, window, cx),
             None => Vec::new(),
@@ -635,32 +678,35 @@ impl Editor {
             .children(classes)
     }
 
+    /// The two rows for near what, and how near.
+    fn near_rows(&self, d: &Draft, narrow: bool) -> [FormRow; 2] {
+        let system = matches!(d.place().near, Near::System(_));
+        let near = line("Near", narrow)
+            .child(filling(Dropdown::new(&self.near)))
+            .when(system, |r| {
+                r.child(filling(
+                    TextInput::new(&self.system)
+                        .placeholder("System")
+                        .accessibility_label("System"),
+                ))
+            });
+        let distance = line("Distance", narrow)
+            .child(words("From"))
+            .child(amount(
+                Dropdown::new(&self.from).accessibility_label("Nearest, in Jumps"),
+            ))
+            .child(words("to"))
+            .child(amount(
+                Dropdown::new(&self.to).accessibility_label("Farthest, in Jumps"),
+            ));
+        [near, distance]
+    }
+
     /// Near what, and how near.
     fn place(&self, d: &Draft, narrow: bool, cx: &Context<Self>) -> Section {
         let system = matches!(d.intel.near, Near::System(_));
         Section::new("Where")
-            .child(
-                line("Near", narrow)
-                    .child(filling(Dropdown::new(&self.near)))
-                    .when(system, |r| {
-                        r.child(filling(
-                            TextInput::new(&self.system)
-                                .placeholder("System")
-                                .accessibility_label("System"),
-                        ))
-                    }),
-            )
-            .child(
-                line("Distance", narrow)
-                    .child(words("From"))
-                    .child(amount(
-                        Dropdown::new(&self.from).accessibility_label("Nearest, in Jumps"),
-                    ))
-                    .child(words("to"))
-                    .child(amount(
-                        Dropdown::new(&self.to).accessibility_label("Farthest, in Jumps"),
-                    )),
-            )
+            .children(self.near_rows(d, narrow))
             // Asked of EVE for reports only, for now.
             .when(!system && d.kind() == Some(Kind::Intel), |s| {
                 s.child(
@@ -1012,6 +1058,67 @@ impl Editor {
         vec![what.into_any_element()]
     }
 
+    fn sovereignty(&self, d: &Draft, narrow: bool) -> Vec<AnyElement> {
+        let asks = &d.sovereignty;
+        let tick =
+            |what: TimerEvent| self.ticks(what.label(), what, &asks.of, |d| &mut d.sovereignty.of);
+        let before = div()
+            .flex()
+            .items_center()
+            .gap(size::S8)
+            .pb(size::S4)
+            .child(tick(TimerEvent::BeforeStart))
+            .child(amount(
+                Dropdown::new(&self.before)
+                    .accessibility_label("How Long Before the Start")
+                    .disabled(!asks.of.contains(&TimerEvent::BeforeStart)),
+            ));
+        let few = Note::new("One side needs 2 command nodes or fewer.", Tone::Secondary).dense();
+        let what = Section::new("What Happens")
+            .subtitle("Any one of these sets it off.")
+            .help(SOVEREIGNTY_HELP)
+            .children(self.rows_start(d))
+            .child(tick(TimerEvent::New))
+            .child(before)
+            .child(tick(TimerEvent::NearlyDecided))
+            .child(div().pl(size::S24).pb(size::S4).child(few))
+            .child(tick(TimerEvent::Over));
+        let regions = asks.regions.iter().map(|region| {
+            let (state, gone) = (self.state.clone(), region.clone());
+            Button::new(
+                SharedString::from(format!("region-{region}")),
+                region.clone(),
+            )
+            .icon(crate::panel::kit::icons::REMOVE)
+            .accessibility_label(format!("Remove {region}"))
+            .on_click(move |_, _, cx| {
+                let change = |d: &mut Draft| d.sovereignty.regions.retain(|r| *r != gone);
+                state.update(cx, |s, cx| s.change(change, cx))
+            })
+        });
+        let place = Section::new("Where")
+            .child(line("Where", narrow).child(filling(Dropdown::new(&self.area))))
+            .map(|s| match asks.area {
+                Area::Near => s.children(self.near_rows(d, narrow)),
+                Area::Regions => s.child(
+                    line("Regions", narrow)
+                        .child(filling(
+                            Dropdown::new(&self.region).placeholder("Pick a region"),
+                        ))
+                        .children(regions),
+                ),
+                Area::OnTheMap | Area::Anywhere => s,
+            });
+        let who = Section::new("Who Defends").child(line("Alliances", narrow).child(filling(
+            TextInput::new(&self.alliances).placeholder("Any, or names with commas between them"),
+        )));
+        vec![
+            what.into_any_element(),
+            place.into_any_element(),
+            who.into_any_element(),
+        ]
+    }
+
     fn chat(&self, d: &Draft, narrow: bool) -> Vec<AnyElement> {
         let section = Section::new("Which Messages")
             .subtitle("All that you fill in has to fit.")
@@ -1141,6 +1248,7 @@ pub fn icon(kind: Kind) -> Icon {
         Kind::Threat => icons::THREATS,
         Kind::Eve => icons::EVE,
         Kind::Mining => icons::MINING,
+        Kind::Sovereignty => icons::CONTESTED,
     })
 }
 

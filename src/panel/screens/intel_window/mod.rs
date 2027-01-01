@@ -690,6 +690,7 @@ impl IntelWindowView {
             IntelKind::Threats,
             IntelKind::OwnFinds,
             IntelKind::EveNotifications,
+            IntelKind::Sovereignty,
             IntelKind::Dopamisk,
         ];
         let websites = (self.shared.config(cx).intel.sources.iter())

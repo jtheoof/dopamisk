@@ -11,17 +11,19 @@ pub enum Kind {
     Game,
     Mining,
     Eve,
+    Sovereignty,
     Chat,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Intel,
         Kind::Watchers,
         Kind::Threat,
         Kind::Game,
         Kind::Mining,
         Kind::Eve,
+        Kind::Sovereignty,
         Kind::Chat,
     ];
 
@@ -38,6 +40,7 @@ impl Kind {
             When::Game(_) => Kind::Game,
             When::Mining(_) => Kind::Mining,
             When::Eve(_) => Kind::Eve,
+            When::Sovereignty(_) => Kind::Sovereignty,
             When::Chat(_) => Kind::Chat,
         }
     }
@@ -51,6 +54,7 @@ impl Kind {
             Kind::Game => "game",
             Kind::Mining => "mining",
             Kind::Eve => "eve",
+            Kind::Sovereignty => "sovereignty",
             Kind::Chat => "chat",
         }
     }
@@ -63,6 +67,7 @@ impl Kind {
             Kind::Game => "While You Play",
             Kind::Mining => "While You Mine",
             Kind::Eve => "EVE Notifies You",
+            Kind::Sovereignty => "Sovereignty Is Contested",
             Kind::Chat => "Somebody Writes",
         }
     }
@@ -78,6 +83,9 @@ impl Kind {
                 "A hold is nearly full, a mining crystal is destroyed or an asteroid depleted."
             }
             Kind::Eve => "A structure is attacked, fuel runs low or a war is declared.",
+            Kind::Sovereignty => {
+                "A timer of any alliance is new or about to start, or its fight ends."
+            }
             Kind::Chat => "A message from somebody, or with a word you choose.",
         }
     }

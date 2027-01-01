@@ -1755,6 +1755,14 @@ back after it, whose room is always kept. With "No Sound" the volume and Try It 
 don't fit beside each other, the label is above them. Intel, a chat, intel watchers and what
 EVE notifies of have one sound for all of theirs.
 
+**Sovereignty Is Contested.** Its card has the system and how far it is, as intel has,
+then how it stands: before the start the time in EVE time, during the fight the bar with both
+sides' scores and the command nodes each needs, as on the map's card, and at the end the
+last score that was seen. The last line is the defender, "Sample Coalition defends". The title
+is of when it was told and stays so. Several that happen at once are one alert, with a line for
+each, three at most. EVE doesn't tell who attacks or who won: no text may say it, or look as
+if it did. Without the defender's name there's no line for it.
+
 **Tackled.** The notification of a character who's held, the one that must not be
 missed, yet as calm as the others: it has their frame, width and place, and the
 system and its security at the left of its header, where they have them. Four things

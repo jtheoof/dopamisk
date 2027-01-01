@@ -50,6 +50,7 @@ mod preview_positions;
 mod projects;
 mod scanner;
 mod source;
+mod sovereignty;
 mod standings;
 mod structures;
 mod sync_model;

@@ -4,7 +4,7 @@
 pub use crate::alerts::kind::Kind;
 use crate::alerts::rules::{
     AlertSettings, BuiltIn, Cause, Chat, Eve, Game, Happening, Intel, Mining, MiningEvent, Near,
-    Reported, Rule, Sees, Sound, Threat, Watchers, When,
+    Reported, Rule, Sees, Sound, Sovereignty, Threat, TimerEvent, Watchers, When,
 };
 use crate::eve_data;
 use crate::eve_notifications::kinds::{self, Group, Pick};
@@ -61,6 +61,10 @@ pub struct Draft {
     pub watchers: Watchers,
     pub game: Game,
     pub mining: Mining,
+    /// What of sovereignty timers: where is in `timers_near`.
+    pub sovereignty: Sovereignty,
+    /// Near whom, and how near: of no more is asked there.
+    timers_near: Intel,
     pub chat: Chat,
     pub threat: Threat,
     /// Which sort of threat; none until it's chosen.
@@ -90,6 +94,7 @@ type Chosen = (
     (Rule, Vec<(Cause, Picked)>),
     Watchers,
     Mining,
+    (Sovereignty, Intel),
 );
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -139,6 +144,8 @@ impl Draft {
             watchers: Watchers::default(),
             game: Game::default(),
             mining: Mining::default(),
+            sovereignty: Sovereignty::default(),
+            timers_near: Sovereignty::default().as_intel(),
             chat: Chat::default(),
             threat: Threat::default(),
             sort: None,
@@ -187,6 +194,10 @@ impl Draft {
             }
             When::Eve(eve) => draft.eve = eve,
             When::Mining(mining) => draft.mining = mining,
+            When::Sovereignty(sovereignty) => {
+                draft.timers_near = sovereignty.as_intel();
+                draft.sovereignty = sovereignty;
+            }
         }
         draft.kind = Some(kind);
         draft.start = Some(draft.chosen());
@@ -210,6 +221,7 @@ impl Draft {
             (does, self.picked.clone()),
             self.watchers.clone(),
             self.mining.clone(),
+            (self.sovereignty.clone(), self.timers_near.clone()),
         )
     }
 
@@ -244,6 +256,22 @@ impl Draft {
             && !self.is_tackled()
             && threat.of.is_empty()
             && threat.happens.of.is_empty()
+    }
+
+    /// Near whom it is, and how near: timers matter from farther away, so they
+    /// have their own.
+    pub fn place(&self) -> &Intel {
+        match self.kind {
+            Some(Kind::Sovereignty) => &self.timers_near,
+            _ => &self.intel,
+        }
+    }
+
+    pub fn place_mut(&mut self) -> &mut Intel {
+        match self.kind {
+            Some(Kind::Sovereignty) => &mut self.timers_near,
+            _ => &mut self.intel,
+        }
     }
 
     /// Whom one fights is asked in two places, and one answer is for both.
@@ -364,7 +392,10 @@ impl Draft {
         let cue = |cause: Cause| {
             let picked = self.picked.iter().find(|(c, _)| *c == cause);
             let Picked { sound, volume } = picked.map(|(_, p)| p.clone()).unwrap_or_default();
-            let sound = sound.unwrap_or_else(|| Some(Sound::BuiltIn(suits(cause, when))));
+            // That it's over is nothing to hurry for.
+            let quiet = cause == Cause::Sovereignty(TimerEvent::Over);
+            let sound =
+                sound.unwrap_or_else(|| (!quiet).then(|| Sound::BuiltIn(suits(cause, when))));
             (cause, sound, volume)
         };
         when.causes().into_iter().map(cue).collect()
@@ -382,7 +413,7 @@ impl Draft {
     /// The rule as it's written now.
     pub fn rule(&self) -> Rule {
         let near = || {
-            let mut near = self.intel.near.clone();
+            let mut near = self.place().near.clone();
             if let Near::System(name) = &mut near {
                 let universe = eve_data::universe();
                 if let Some(there) = universe.find(name.trim()) {
@@ -415,6 +446,17 @@ impl Draft {
             }
             Kind::Game => When::Game(tidied(&self.game)),
             Kind::Mining => When::Mining(self.mining.clone().tidied()),
+            Kind::Sovereignty => {
+                let of = TimerEvent::ALL.into_iter();
+                let of = of.filter(|e| self.sovereignty.of.contains(e)).collect();
+                When::Sovereignty(Sovereignty {
+                    of,
+                    near: near(),
+                    from: self.timers_near.from,
+                    to: self.timers_near.to,
+                    ..self.sovereignty.clone()
+                })
+            }
             Kind::Chat => When::Chat(self.chat.clone()),
             // In whichever order they were ticked.
             Kind::Threat => {
@@ -502,6 +544,12 @@ fn suits(cause: Cause, when: &When) -> BuiltIn {
             MiningEvent::CrystalDestroyed => BuiltIn::Crystal,
             MiningEvent::AsteroidDepleted => BuiltIn::Bell,
         },
+        Cause::Sovereignty(what) => match what {
+            TimerEvent::New => BuiltIn::TwoNotes,
+            TimerEvent::BeforeStart => BuiltIn::Rise,
+            TimerEvent::NearlyDecided => BuiltIn::Warning,
+            TimerEvent::Over => BuiltIn::Chime,
+        },
     }
 }
 
@@ -522,7 +570,7 @@ fn suits_all(when: &When) -> BuiltIn {
             loudest(sounds)
         }
         // Those have nothing ticked yet.
-        When::Game(_) | When::Mining(_) | When::Threat(_) => BuiltIn::Chime,
+        When::Game(_) | When::Mining(_) | When::Threat(_) | When::Sovereignty(_) => BuiltIn::Chime,
     }
 }
 

@@ -27,6 +27,7 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
+use super::contested;
 use super::details;
 use super::place;
 use super::route::{self, Mark, Way};
@@ -668,6 +669,11 @@ impl Popups {
             if let Some(end) = marks.last_mut().filter(|_| clear) {
                 *end = Some(route::cleared(*end, card.alert.note.time));
             }
+            if let (Some(end @ None), false) =
+                (marks.last_mut(), card.alert.note.contested.is_none())
+            {
+                *end = Some(Mark::Contested);
+            }
             if marks != card.marks {
                 card.marks = marks;
                 changed = true;
@@ -940,8 +946,12 @@ impl Popups {
 /// The way from the nearest of my characters to what an intel card is
 /// about, if there's one through gates.
 fn way(note: &Notification, intel: Option<&(usize, Rc<card::Card>)>) -> Option<Rc<Way>> {
-    let (system, _) = intel?;
-    Way::new(note.nearest.as_ref()?, *system).map(Rc::new)
+    let system = match (intel, note.contested.as_ref().map(|c| &c.timers[..])) {
+        (Some((system, _)), _) => *system,
+        (None, Some([timer])) => timer.system,
+        _ => return None,
+    };
+    Way::new(note.nearest.as_ref()?, system).map(Rc::new)
 }
 
 pub fn send_to_desktop(alert: &Alert) {
@@ -1190,8 +1200,21 @@ impl PopupView {
                 .map(|d| {
                     if shows_details {
                         d.children(self.details(card, Vec::new(), window, cx))
-                    } else {
+                    } else if card.alert.note.contested.is_none() {
                         d.children(lines(card, brief, &t))
+                    } else {
+                        let way = card.way.as_deref().map(|way| {
+                            let face = self.face(way, window, cx);
+                            let words = match &face {
+                                Some(_) => way.short(),
+                                None => card.alert.note.place.clone(),
+                            };
+                            let room = room(way.end(), words.as_deref(), window, cx);
+                            let strip = route::strip(card.id, way, &card.marks, face, room, &t);
+                            (strip, words)
+                        });
+                        let note = &card.alert.note;
+                        d.children(contested::lines(note, brief, way, positions::now(), &t))
                     }
                 })
                 // What it asks to be done is the press itself, and its button.

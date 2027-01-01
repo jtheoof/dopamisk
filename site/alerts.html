@@ -26,6 +26,7 @@
   <div><dt>While You Play</dt><dd>Combat is over, a character is out of charges, or somebody invites you to a conversation.</dd></div>
   <div><dt>While You Mine</dt><dd>A hold is nearly full, your characters have mined for as long as you set, a mining crystal is destroyed, or an asteroid is depleted. For the hold, <a href="data.html#login">log that character in</a> first.</dd></div>
   <div><dt>EVE Notifies You</dt><dd>A structure is attacked or runs low on fuel, a war starts, or a moon chunk is ready. You can also choose contracts and mail. This one also works while you're not in the game.</dd></div>
+  <div><dt>Sovereignty Is Contested</dt><dd>A timer for a Sovereignty Hub is new, its fight starts soon, is nearly decided, or is over. <a href="#sovereignty">See below</a>.</dd></div>
   <div><dt>Somebody Writes</dt><dd>A message in a chat channel has a word or a sender you choose.</dd></div>
   <div><dt>Intel Watchers See</dt><dd>A <a href="intel.html#watchers">website that watches systems</a> sees hostiles come or go.</dd></div>
 </dl>
@@ -59,9 +60,14 @@
 <p><b>EVE Notifies You</b> needs <a href="data.html#login">a login with EVE</a>. EVE can take up to ten minutes to pass its news on, so each one says how old it is. You only get what that character would see in the game.</p>
 <p>You can choose whole groups or single kinds, such as low fuel, accepted contracts or mail to your corporation. For a mail the alert shows who sent it and its subject. If your desktop shows it, it only says that there's a new mail. The <a href="notifications.html">Notifications</a> window lists everything EVE told your characters, even if you have no alert for it.</p>
 
+<h2 id="sovereignty">When sovereignty is contested</h2>
+<p>With a <b>Sovereignty Is Contested</b> alert, Dopamisk tells you about the timers of Sovereignty Hubs. Under <b>What Happens</b>, tick what you want to hear about: a new timer, the time before the start, a fight that's nearly decided, or one that's over. Nearly decided means that one side needs two command nodes or fewer.</p>
+<p>Under <b>Where</b>, choose the systems near you or near a system, some regions, the regions open on the map, or all of New Eden. The systems near you only count while one of your characters is in the game. The other choices also work when you're not playing. If you only care about some alliances, write their names under <b>Who Defends</b>. You don't have to log in for this, because EVE lists the timers for everybody.</p>
+<p>EVE doesn't say who attacks or who won, so the alert can't tell you either. When a fight is over, it shows the last score Dopamisk saw.</p>
+
 <h2>Sounds and notifications</h2>
 <figure><img src="img/alerts-sounds.png" width="700" height="840" alt="An alert for mining: a full hold and a destroyed crystal each have their own sound and volume, and a depleted asteroid has none"></figure>
-<p>Each alert has its own sound and volume. In <b>In-Game Threat</b>, <b>While You Play</b> and <b>While You Mine</b>, everything you tick has its own. Choose <b>No Sound</b> for what you only want to see. If you don't touch a volume, it follows the one for all alerts, and the arrow next to it takes it back to that. You can also use your own sound files. When a system is clear again or your character got away, you hear a softer sound. That's <b>Good News</b>, and you can turn it off.</p>
+<p>Each alert has its own sound and volume. In <b>In-Game Threat</b>, <b>While You Play</b>, <b>While You Mine</b> and <b>Sovereignty Is Contested</b>, everything you tick has its own. Choose <b>No Sound</b> for what you only want to see. If you don't touch a volume, it follows the one for all alerts, and the arrow next to it takes it back to that. You can also use your own sound files. When a system is clear again or your character got away, you hear a softer sound. That's <b>Good News</b>, and you can turn it off.</p>
 <p>On KDE Plasma, Hyprland and Sway the notifications lie over the game, on the monitor you choose. Under <b>On Screen</b> you see that monitor with your previews on it. Drag the notifications to where you want them. They snap to the previews, the edges and the middle, unless you hold <code>Alt</code>. When you let go, one shows at its new place. On KDE Plasma the drawing doesn't know about your panels, so a notification beside one can be a little off.</p>
 <p>On GNOME and X11 your desktop shows them. For that, and for the notification of the <a href="#off">shortcut</a>, you need <code>notify-send</code> from the libnotify package. Sounds need PipeWire or PulseAudio.</p>
 </main>

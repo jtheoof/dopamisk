@@ -8,6 +8,7 @@ use super::History;
 use crate::eve_data::universe;
 use crate::intel::state::Dated;
 use crate::notifications::Origin;
+use crate::sovereignty::timer::Told;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{to_raw_value, RawValue};
 use std::collections::HashMap;
@@ -21,6 +22,8 @@ const MOST: usize = 1024 * 1024;
 const LARGEST: u64 = 8 * MOST as u64;
 /// How far ahead of the clock a time may be, in seconds.
 const AHEAD: i64 = 60;
+/// No sovereignty timer is further away.
+const MONTH: i64 = 30 * 24 * 3600;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -65,8 +68,22 @@ fn is_within(time: i64, lasts: i64, now: i64) -> bool {
     time <= now.saturating_add(AHEAD) && now.saturating_sub(time) < lasts
 }
 
-/// Whether no time in an entry is one that can't be.
+/// Whether sovereignty timers that were told of can be: EVE lists them a few
+/// days ahead, and an entry is kept for an hour.
+fn can_be(told: &Told, now: i64) -> bool {
+    told.timers.iter().all(|timer| {
+        let near = now.saturating_sub(MONTH)..=now.saturating_add(MONTH);
+        near.contains(&timer.start) && timer.score.is_none_or(|score| score <= 100)
+    })
+}
+
+/// Whether nothing in an entry is a time or a score that can't be.
 fn is_sound(entry: &Entry, now: i64) -> bool {
+    if let What::Note(note) = &entry.what {
+        if !note.contested.as_ref().is_none_or(|told| can_be(told, now)) {
+            return false;
+        }
+    }
     let of_what = match &entry.what {
         What::Note(note) => vec![note.time],
         What::Threat(threat) => vec![threat.note.time],
@@ -212,6 +229,7 @@ mod tests {
     use crate::intel::state::{Found, Sense};
     use crate::intel::website::{Sides, Watch};
     use crate::notifications::{Nearest, Notification, Own};
+    use crate::sovereignty::timer::{Timer, TimerEvent};
     use crate::test_dir::TestDir;
 
     const NOW: i64 = 1_797_711_600;
@@ -496,6 +514,35 @@ mod tests {
         let mut after = History::default();
         after.begin_with(kept, NOW);
         assert!(after.kept().is_empty());
+    }
+
+    #[test]
+    fn a_sovereignty_timer_that_cannot_be_is_left_out() {
+        let timer = |start, score| Timer {
+            id: 1,
+            system: at("HED-GP"),
+            start,
+            defender: None,
+            score: Some(score),
+        };
+        let kept = |start, score| {
+            let (event, timers) = (TimerEvent::NearlyDecided, vec![timer(start, score)]);
+            let note = Notification {
+                contested: Some(Told { event, timers }),
+                ..Notification::new(NOW, Origin::Sovereignty, "Example")
+            };
+            let mut history = History::default();
+            history.note(note, None, false);
+            let mut after = History::default();
+            after.begin_with(history.to_keep(NOW), NOW);
+            after.kept().len()
+        };
+        assert_eq!(kept(NOW - 3600, 100), 1);
+        assert_eq!(kept(NOW + 3 * 24 * 3600, 60), 1);
+        assert_eq!(kept(NOW, 101), 0);
+        for start in [i64::MIN, i64::MAX, NOW + MONTH + 1] {
+            assert_eq!(kept(start, 60), 0, "{start}");
+        }
     }
 
     /// A system of `hostiles` where one leaves and one comes, `reads` times.
