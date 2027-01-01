@@ -74,7 +74,9 @@ pub struct OpportunitiesView {
     own: OpportunitySettings,
     /// The names of the player's characters, by ID.
     pub(super) names: HashMap<u64, String>,
-    positions: Rc<Vec<(String, usize)>>,
+    /// Where the characters are, or logged out: to choose what to do next
+    /// nobody has to be in the game.
+    places: Rc<Vec<(String, usize)>>,
     /// By corporation: how far the systems are from its characters.
     jumps: HashMap<u64, HashMap<usize, u32>>,
     pub(super) listed: Listed,
@@ -144,7 +146,7 @@ impl OpportunitiesView {
                 }
             }),
             cx.observe(&shared.intel, |this, intel, cx| {
-                if intel.read(cx).positions != this.positions {
+                if intel.read(cx).last_places != this.places {
                     this.came(cx);
                 }
             }),
@@ -186,7 +188,7 @@ impl OpportunitiesView {
             filters: Filters::new(&shared.config(cx).opportunities),
             own: shared.config(cx).opportunities.clone(),
             names: HashMap::new(),
-            positions: Rc::default(),
+            places: Rc::default(),
             jumps: HashMap::new(),
             listed: Listed::default(),
             order: Vec::new(),
@@ -301,7 +303,7 @@ impl OpportunitiesView {
     fn list(&mut self, cx: &mut Context<Self>) {
         let logins = self.shared.logins.read(cx).known.logins();
         self.names = logins.iter().map(|l| (l.id, l.name.clone())).collect();
-        self.positions = self.shared.intel.read(cx).positions.clone();
+        self.places = self.shared.intel.read(cx).last_places.clone();
         let all = self.shared.projects.read(cx).all().clone();
         let universe = eve_data::universe();
         let of = |corporation: &Corporation| {
@@ -311,7 +313,7 @@ impl OpportunitiesView {
                 .filter_map(|id| self.names.get(id));
             let at = names.filter_map(|name| {
                 let there = |p: &&(String, usize)| p.0.eq_ignore_ascii_case(name);
-                self.positions.iter().find(there).map(|(_, system)| *system)
+                self.places.iter().find(there).map(|(_, system)| *system)
             });
             let at: Vec<usize> = at.collect();
             (corporation.id, universe.jumps(at, u32::MAX - 1))

@@ -117,8 +117,9 @@ fn places(
 /// The system first, then the places there by kind.
 fn goals(system: usize, shared: &Shared, cx: &gpui::App) -> To {
     let s = &eve_data::universe().systems[system];
-    let positions = &shared.intel.read(cx).positions;
-    let mine = (shared.places.read(cx).known).of(system, &docks(), positions);
+    // Who logged out is still docked there.
+    let last = &shared.intel.read(cx).last_places;
+    let mine = (shared.places.read(cx).known).of(system, &docks(), last);
     let left_out = &shared.config(cx).map.left_out_places;
     let structures = shared.structures.read(cx);
     let (found, asked) = (structures.of(system), structures.is_asked(system));

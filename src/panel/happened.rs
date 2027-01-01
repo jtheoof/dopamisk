@@ -213,10 +213,9 @@ impl Happened {
     /// the alert was resting.
     pub fn note(&mut self, note: Notification, held_back: bool, cx: &mut Context<Self>) {
         let own = note.own.as_ref().map(|own| own.character.as_str());
-        let positions = &self.intel.read(cx).positions;
-        let at = positions
-            .iter()
-            .find(|(name, _)| Some(name.as_str()) == own);
+        // They may have logged out right after it.
+        let places = &self.intel.read(cx).last_places;
+        let at = places.iter().find(|(name, _)| Some(name.as_str()) == own);
         let system = at.map(|&(_, system)| system);
         self.history.note(note, system, held_back);
         self.settled(cx);

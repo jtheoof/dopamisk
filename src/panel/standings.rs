@@ -358,8 +358,8 @@ impl Standings {
         let config = self.store.read(cx).config();
         let mut names: BTreeSet<String> = config.characters.iter().cloned().collect();
         names.extend(config.main_character.clone());
-        let positions = &self.intel.read(cx).positions;
-        names.extend(positions.iter().map(|(name, _)| name.clone()));
+        let places = &self.intel.read(cx).last_places;
+        names.extend(places.iter().map(|(name, _)| name.clone()));
         let question = Names {
             names,
             logged_in: self.logged_in(cx).map(|(all, _)| all).unwrap_or_default(),

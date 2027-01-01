@@ -427,8 +427,8 @@ impl Editor {
         }
         // Places: you, a system, then each character.
         let intel = self.shared.intel.read(cx);
-        let (positions, channels) = (intel.positions.clone(), intel.channels.clone());
-        let mut names: Vec<String> = positions.iter().map(|(name, _)| name.clone()).collect();
+        let (places, channels) = (intel.last_places.clone(), intel.channels.clone());
+        let mut names: Vec<String> = places.iter().map(|(name, _)| name.clone()).collect();
         let config = self.shared.config(cx);
         names.extend(config.characters.iter().cloned());
         let place = match &d.intel.near {
