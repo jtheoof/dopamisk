@@ -39,8 +39,22 @@ const WAIT: &str = "zkillboard-wait";
 const STALLED: Duration = Duration::from_secs(300);
 /// Without an answer for this long, kills are missing.
 const MISSING: Duration = Duration::from_secs(180);
-/// How far back to read to begin with, at most, in seconds.
+/// How far back to read to begin with, at most, in seconds. The same after a
+/// gap longer than that: what's older is no news any more.
 const MAX_PAST: i64 = 900;
+/// The same in kills, if their times or the clock can't be right: far more than
+/// there are in that time.
+const MOST_PAST: u32 = 1000;
+/// The count may be a little behind. By so many kills, the one it's looking for
+/// can't be right.
+const FAR: u64 = 10_000;
+/// A gap is no shorter than this, in seconds, however little is read back.
+const GAP: i64 = 300;
+/// The clock went on by so many seconds more than Dopamisk did: the computer
+/// slept.
+const SLEPT: i64 = 5;
+/// After that the network isn't up yet, and everybody asks at once.
+const WAKING: Duration = Duration::from_secs(5);
 /// Answers for a kill that can't be read before going on without it.
 const MAX_UNREADABLE: u32 = 2;
 /// Kills of the past missing in a row before giving up on them.
@@ -293,11 +307,10 @@ impl Watch {
         let (sender, kills) = channel();
         let running = Arc::new(());
         let wanted = Arc::downgrade(&running);
-        let since = now() - past.min(MAX_PAST);
         let from = source.clone();
         let spawned = std::thread::Builder::new()
             .name("kills".into())
-            .spawn(move || run(&wanted, &sender, since, from));
+            .spawn(move || run(&wanted, &sender, past.min(MAX_PAST), from));
         if let Err(e) = spawned {
             eprintln!("Kills: couldn't start: {e}");
         }
@@ -319,7 +332,7 @@ impl Watch {
     }
 }
 
-fn run(wanted: &Weak<()>, kills: &Sender<Kill>, since: i64, source: Source) {
+fn run(wanted: &Weak<()>, kills: &Sender<Kill>, back: i64, source: Source) {
     let systems: HashMap<u32, usize> = (eve_data::universe().systems.iter().enumerate())
         .map(|(i, s)| (s.id, i))
         .collect();
@@ -329,9 +342,9 @@ fn run(wanted: &Weak<()>, kills: &Sender<Kill>, since: i64, source: Source) {
             let _ = kills.send(kill);
         }
     };
-    let mut feed = Feed::new(source, since, Instant::now());
+    let mut feed = Feed::new(source, back, Instant::now());
     while wanted.strong_count() > 0 {
-        feed.look(&Instant::now, &send);
+        feed.look(&Instant::now, now(), &send);
         let wait = feed.look_at().saturating_duration_since(Instant::now());
         std::thread::sleep(wait.min(Duration::from_secs(1)));
     }
@@ -353,14 +366,36 @@ struct Feed {
     /// The last kill, or look at the count, or the end of a wait: there may
     /// be many to read then.
     moved: Instant,
-    /// The kill of the past to read, back to `since`, in Unix time.
+    /// The kill of the past to read, back to `since`, in Unix time: `back`
+    /// seconds before the count was asked for.
     past: Option<u64>,
     since: i64,
+    back: i64,
+    /// How many of the past may still be read.
+    left: u32,
     missing: u32,
+    /// After a gap, the first kill that wasn't read before it.
+    unread: Option<u64>,
+    /// The kills of the past since a gap, the last first. They're told in
+    /// their order, before any newer one: only at the start can they be taken
+    /// in backwards.
+    held: Vec<Posted>,
+    /// When it was last asked and answered, also in Unix time: `Instant`
+    /// leaves out the time the computer sleeps.
+    reached: Option<(Instant, i64)>,
+    /// The same of the last look.
+    looked: Option<(Instant, i64)>,
+    awake_at: Instant,
+}
+
+/// How many seconds passed since `then`. The clock may have been set back.
+fn passed(then: (Instant, i64), at: Instant, unix: i64) -> i64 {
+    let awake = at.saturating_duration_since(then.0).as_secs() as i64;
+    awake.max(unix.saturating_sub(then.1))
 }
 
 impl Feed {
-    fn new(source: Source, since: i64, now: Instant) -> Feed {
+    fn new(source: Source, back: i64, now: Instant) -> Feed {
         Feed {
             source,
             next: None,
@@ -369,61 +404,106 @@ impl Feed {
             unreadable: 0,
             moved: now,
             past: None,
-            since,
+            since: 0,
+            back,
+            left: 0,
             missing: 0,
+            unread: None,
+            held: Vec::new(),
+            reached: None,
+            looked: None,
+            awake_at: now,
         }
     }
 
     /// When there's something to ask again.
     fn look_at(&self) -> Instant {
-        let free_at = self.source.free_at();
-        match free_at {
-            // The past only waits until it may be asked.
-            Some(free_at) if self.past.is_some() => free_at,
-            _ => free_at.map_or(self.next_at, |at| at.max(self.next_at)),
-        }
+        // The past only waits until it may be asked.
+        let next = self.next_at.max(self.awake_at);
+        let next = self.past.map_or(next, |_| self.awake_at);
+        self.source.free_at().map_or(next, |at| at.max(next))
     }
 
-    /// Ask one thing, if it's time: what's new before the past. The waits
-    /// count from the answers, which may take a while: `now` is asked for the
-    /// time again after them.
-    fn look(&mut self, now: Clock, send: &impl Fn(Posted)) {
+    /// Ask one thing, if it's time: what's new before the past, except after
+    /// a gap. The waits count from the answers, which may take a while: `now`
+    /// is asked for the time again after them. `unix` is the time as well.
+    fn look(&mut self, now: Clock, unix: i64, send: &impl Fn(Posted)) {
         let at = now();
+        if let Some(looked) = self.looked.replace((at, unix)) {
+            let awake = at.saturating_duration_since(looked.0).as_secs() as i64;
+            if unix.saturating_sub(looked.1) >= awake + SLEPT {
+                self.awake_at = at + WAKING;
+            }
+        }
         if at < self.look_at() {
             return;
         }
-        match at >= self.next_at {
-            true => self.look_ahead(now, send),
-            false => self.look_back(now, send),
+        let gap = self.reached.map_or(0, |then| passed(then, at, unix));
+        if self.next.is_none() || gap > self.back.max(GAP) {
+            self.begin(now, unix, send);
+        } else if self.past.is_some() && (self.unread.is_some() || at < self.next_at) {
+            self.look_back(now, unix, send);
+        } else {
+            self.look_ahead(now, unix, send);
         }
     }
 
-    fn look_ahead(&mut self, now: Clock, send: &impl Fn(Posted)) {
+    /// Go on from the last kill there is, and read the past before it: to
+    /// begin with, and after a gap, but then only what wasn't read.
+    fn begin(&mut self, now: Clock, unix: i64, send: &impl Fn(Posted)) {
+        let Some(last) = self.count(now, unix) else {
+            return;
+        };
+        if self.next.is_some() {
+            let back = minutes(Duration::from_secs(self.back.max(0) as u64));
+            eprintln!("Kills: not read for a while. Going on with those of the last {back}");
+        }
+        self.tell_held(send);
+        self.unread = self.next;
+        self.past = Some(last).filter(|&id| Some(id) >= self.unread);
+        (self.since, self.missing) = (unix - self.back, 0);
+        self.left = MOST_PAST;
+        (self.not_yet, self.unreadable) = (0, 0);
+        self.next = self.next.max(Some(last + 1));
+    }
+
+    fn tell_held(&mut self, send: &impl Fn(Posted)) {
+        self.held.drain(..).rev().for_each(send);
+    }
+
+    /// The number of the last kill, or one a little before it: it's told once
+    /// in many kills.
+    fn count(&mut self, now: Clock, unix: i64) -> Option<u64> {
         #[derive(Deserialize)]
         struct Last {
             sequence: u64,
         }
-        let stalled = now().saturating_duration_since(self.moved) >= STALLED;
-        let Some(id) = self.next.filter(|_| !stalled) else {
-            // Without a count in it, it's as good as a failure.
-            match self.ask::<Last>("sequence", now) {
-                Answer::Is(last) => {
-                    if self.next.is_none() {
-                        self.past = Some(last.sequence);
-                    }
-                    // It's told once in many kills: it may be behind.
-                    self.next = self.next.max(Some(last.sequence + 1));
-                    self.moved = now();
-                    self.next_at = now();
-                }
-                Answer::NotThere | Answer::Unreadable => {
-                    self.fail(now, None, "there's no count of the kills")
-                }
-                Answer::Failed => {}
+        // Without a count in it that can be, it's as good as a failure.
+        match self.ask::<Last>("sequence", now, unix) {
+            Answer::Is(last) if last.sequence < u64::MAX => {
+                self.moved = now();
+                self.next_at = now();
+                Some(last.sequence)
+            }
+            Answer::Is(_) | Answer::NotThere | Answer::Unreadable => {
+                self.fail(now, None, "there's no count of the kills");
+                None
+            }
+            Answer::Failed => None,
+        }
+    }
+
+    fn look_ahead(&mut self, now: Clock, unix: i64, send: &impl Fn(Posted)) {
+        let Some(id) = self.next else { return };
+        if now().saturating_duration_since(self.moved) >= STALLED {
+            if let Some(last) = self.count(now, unix) {
+                // Begin again if the count was wrong before.
+                let wrong = id - id.min(last) > FAR;
+                self.next = (!wrong).then_some(id.max(last + 1));
             }
             return;
-        };
-        match self.ask::<Posted>(&id.to_string(), now) {
+        }
+        match self.ask::<Posted>(&id.to_string(), now, unix) {
             Answer::Is(posted) => {
                 self.go_on_after(id, now);
                 send(posted);
@@ -452,15 +532,19 @@ impl Feed {
         self.next_at = now();
     }
 
-    fn look_back(&mut self, now: Clock, send: &impl Fn(Posted)) {
+    fn look_back(&mut self, now: Clock, unix: i64, send: &impl Fn(Posted)) {
         let Some(id) = self.past else { return };
-        let answer = self.ask::<Posted>(&id.to_string(), now);
+        self.left = self.left.saturating_sub(1);
+        let answer = self.ask::<Posted>(&id.to_string(), now, unix);
         let go_on = match answer {
             Answer::Is(posted) => {
                 self.missing = 0;
                 // Those posted before it happened before it was.
                 let end = posted.uploaded_at < self.since;
-                send(posted);
+                match self.unread {
+                    Some(_) => self.held.push(posted),
+                    None => send(posted),
+                }
                 !end
             }
             Answer::NotThere | Answer::Unreadable => {
@@ -470,11 +554,17 @@ impl Feed {
             // The same one again, later.
             Answer::Failed => return,
         };
-        self.past = id.checked_sub(1).filter(|_| go_on);
+        let before = id.checked_sub(1).filter(|_| go_on && self.left > 0);
+        self.past = before.filter(|&id| Some(id) >= self.unread);
+        if self.past.is_none() {
+            self.tell_held(send);
+        }
     }
 
-    fn ask<T: DeserializeOwned>(&mut self, name: &str, now: Clock) -> Answer<T> {
+    fn ask<T: DeserializeOwned>(&mut self, name: &str, now: Clock, unix: i64) -> Answer<T> {
         let url = format!("{}/{name}.json", self.source.url);
+        // Not when it answered: the computer may sleep in between.
+        let asked = (now(), unix);
         let answer = Api::shared().client().get(url).send();
         *self.source.answered() = Some(now());
         let answer = match answer {
@@ -503,8 +593,12 @@ impl Feed {
             false => Answer::NotThere,
         };
         // An answer without a count is no end of the trouble.
+        if name == "sequence" && !matches!(answer, Answer::Is(_)) {
+            return answer;
+        }
+        self.reached = Some(asked);
         let mut refusals = self.source.refusals();
-        if refusals.failed > 0 && (name != "sequence" || matches!(answer, Answer::Is(_))) {
+        if refusals.failed > 0 {
             eprintln!("Kills: zKillboard answers again");
             *refusals = Refusals::default();
             self.source.forget_wait();
@@ -592,6 +686,11 @@ mod tests {
         assert_eq!((who.corporation, who.alliance), (8, Some(9)));
     }
 
+    /// When the tests' feeds begin, in Unix time, and how far back they read:
+    /// to 1000.
+    const START: i64 = 1900;
+    const BACK: i64 = 900;
+
     /// A feed that gives each question to `answer`, by its name ("sequence" or
     /// a number): the status with other headers, and what's in it.
     fn server(
@@ -619,7 +718,7 @@ mod tests {
                 stream.get_mut().write_all(answer.as_bytes()).unwrap();
             }
         });
-        (Feed::new(Source::at(&url), 1000, Instant::now()), asked)
+        (Feed::new(Source::at(&url), BACK, Instant::now()), asked)
     }
 
     /// What's asked in the next `secs`, and after how many of them. No time
@@ -630,6 +729,21 @@ mod tests {
         from: Instant,
         secs: u64,
     ) -> Vec<(u64, String)> {
+        follow_by(feed, asked, from, secs, 0, &mut Vec::new())
+    }
+
+    /// The same, when the clock is `off` by so many seconds from the time that
+    /// passed: the computer slept, or it was set. `told` gets when each kill
+    /// was posted.
+    fn follow_by(
+        feed: &mut Feed,
+        asked: &Receiver<String>,
+        from: Instant,
+        secs: u64,
+        off: i64,
+        told: &mut Vec<i64>,
+    ) -> Vec<(u64, String)> {
+        let sent = std::cell::RefCell::new(told);
         let mut all = Vec::new();
         loop {
             let at = feed.look_at().max(from);
@@ -637,7 +751,9 @@ mod tests {
             if after >= Duration::from_secs(secs) {
                 return all;
             }
-            feed.look(&|| at, &|_| {});
+            let unix = START + after.as_secs() as i64 + off;
+            let send = |posted: Posted| sent.borrow_mut().push(posted.uploaded_at);
+            feed.look(&|| at, unix, &send);
             all.extend(asked.try_iter().map(|name| (after.as_secs(), name)));
         }
     }
@@ -811,13 +927,13 @@ mod tests {
 
     #[test]
     fn asks_four_times_a_second_at_most_and_catches_up() {
-        // Refused for an hour at kill 52. There were 300 more meanwhile, and
-        // some of the past are left to read.
+        // Refused at kill 52, for no longer than it reads back. There were 300
+        // more meanwhile, and some of the past are left to read.
         let refused = std::sync::atomic::AtomicBool::new(false);
         let (mut feed, asked) = server(move |name| match name.parse::<u64>() {
             Err(_) => count(50),
             Ok(52) if !refused.swap(true, std::sync::atomic::Ordering::Relaxed) => {
-                ("429 No\r\nRetry-After: 3600", String::new())
+                ("429 No\r\nRetry-After: 800", String::new())
             }
             Ok(20) => kill(999),
             Ok(21..=352) => kill(2000),
@@ -825,9 +941,10 @@ mod tests {
         });
         let start = feed.next_at;
         let (mut times, mut names) = (Vec::new(), Vec::new());
-        while feed.look_at() < start + Duration::from_secs(3600 + 120) {
+        while feed.look_at() < start + Duration::from_secs(800 + 120) {
             let at = feed.look_at();
-            feed.look(&|| at, &|_| {});
+            let unix = START + at.duration_since(start).as_secs() as i64;
+            feed.look(&|| at, unix, &|_| {});
             for name in asked.try_iter() {
                 times.push(at);
                 names.push(name);
@@ -840,8 +957,154 @@ mod tests {
             .collect();
         assert_eq!(missed, [0; 0], "all of them in two minutes");
         // Whoever follows them next keeps to it too.
-        let next = Feed::new(feed.source.clone(), 1000, start);
+        let next = Feed::new(feed.source.clone(), BACK, start);
         assert!(next.look_at() >= *times.last().unwrap() + PACE);
+    }
+
+    /// A feed that's read up to kill 51 and has more once the number is set to
+    /// that of the last: each was posted at `posted`. Its fifth answer is
+    /// `fifth`, if there's one, once 50 and 51 are read.
+    fn quiet_evening(
+        fifth: Option<&'static str>,
+        posted: fn(i64) -> i64,
+    ) -> (Feed, Receiver<String>, Arc<std::sync::atomic::AtomicU64>) {
+        use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+        let last = Arc::new(AtomicU64::new(51));
+        let (there, answers) = (last.clone(), AtomicU32::new(0));
+        let (feed, asked) = server(move |name| {
+            let last = there.load(Ordering::Relaxed);
+            let answers = answers.fetch_add(1, Ordering::Relaxed);
+            match (name.parse::<u64>(), fifth) {
+                (_, Some(refusal)) if answers == 4 => (refusal, String::new()),
+                (Err(_), _) => count(last.max(51) - u64::from(last == 51)),
+                (Ok(50), _) => kill(999),
+                (Ok(n), _) if n <= last => kill(posted(n as i64)),
+                _ => (NONE, String::new()),
+            }
+        });
+        (feed, asked, last)
+    }
+
+    fn names(all: &[(u64, String)]) -> Vec<&str> {
+        all.iter().map(|a| a.1.as_str()).collect()
+    }
+
+    /// Kills 52 to 400 came meanwhile, and only the last four are recent.
+    fn after_a_gap(all: &[(u64, String)], told: &[i64], recent: i64) {
+        let after = ["sequence", "400", "399", "398", "397", "396", "401"];
+        assert_eq!(names(all)[..7], after, "{all:?}");
+        // The one before tells that it's far enough. In their order.
+        let told_then: Vec<i64> = (396..=400).map(|n| recent + n).collect();
+        assert_eq!(told[0], told_then[0] - 100_000);
+        assert_eq!(told[1..], told_then[1..]);
+    }
+
+    #[test]
+    fn a_night_asleep_is_not_read() {
+        use std::sync::atomic::Ordering;
+        const NIGHT: i64 = 9 * 3600;
+        const RECENT: i64 = START + NIGHT - 500;
+        let posted = |n| RECENT + n - if n > 396 { 0 } else { 100_000 };
+        let (mut feed, asked, last) = quiet_evening(None, posted);
+        let start = feed.next_at;
+        let evening = follow(&mut feed, &asked, start, 60);
+        assert_eq!(names(&evening)[..4], ["sequence", "51", "52", "50"]);
+        last.store(400, Ordering::Relaxed);
+        let mut told = Vec::new();
+        let woke = feed.look_at().duration_since(start).as_secs();
+        let morning = follow_by(&mut feed, &asked, start, 120, NIGHT, &mut told);
+        after_a_gap(&morning, &told, RECENT);
+        assert!(morning[0].0 >= woke + 5, "not at once: {morning:?}");
+        let counts = names(&morning).iter().filter(|&&n| n == "sequence").count();
+        assert_eq!(counts, 1);
+    }
+
+    #[test]
+    fn what_came_in_a_wait_of_an_hour_is_not_all_read() {
+        use std::sync::atomic::Ordering;
+        const RECENT: i64 = START + 3600 - 500;
+        let posted = |n| RECENT + n - if n > 396 { 0 } else { 100_000 };
+        let hour = Some("429 No\r\nRetry-After: 3600");
+        let (mut feed, asked, last) = quiet_evening(hour, posted);
+        let start = feed.next_at;
+        let before = follow(&mut feed, &asked, start, 60);
+        assert_eq!(names(&before), ["sequence", "51", "52", "50", "52"]);
+        last.store(400, Ordering::Relaxed);
+        let mut told = Vec::new();
+        let after = follow_by(&mut feed, &asked, start, 3700, 0, &mut told);
+        after_a_gap(&after, &told, RECENT);
+    }
+
+    #[test]
+    fn a_short_sleep_leaves_nothing_out() {
+        use std::sync::atomic::Ordering;
+        let (mut feed, asked, last) = quiet_evening(None, |n| n + 2000);
+        let start = feed.next_at;
+        follow(&mut feed, &asked, start, 60);
+        last.store(60, Ordering::Relaxed);
+        let mut told = Vec::new();
+        let after = follow_by(&mut feed, &asked, start, 120, 600, &mut told);
+        let one_by_one = ["52", "53", "54", "55", "56", "57", "58", "59", "60", "61"];
+        assert_eq!(names(&after)[..10], one_by_one, "{after:?}");
+        assert_eq!(told, (2052..=2060).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_clock_that_is_set_tells_nothing_twice() {
+        use std::sync::atomic::Ordering;
+        // Back by an hour: nothing happened.
+        let (mut feed, asked, last) = quiet_evening(None, |n| n + 1_000_000);
+        let start = feed.next_at;
+        follow(&mut feed, &asked, start, 60);
+        last.store(53, Ordering::Relaxed);
+        let mut told = Vec::new();
+        let after = follow_by(&mut feed, &asked, start, 100, -3600, &mut told);
+        assert_eq!(names(&after)[..3], ["52", "53", "54"], "{after:?}");
+        // Forward again looks like a gap, but what was read stays read.
+        last.store(55, Ordering::Relaxed);
+        let after = follow_by(&mut feed, &asked, start, 200, 0, &mut told);
+        assert_eq!(names(&after)[..4], ["sequence", "55", "54", "56"]);
+        assert_eq!(told, (1_000_052..=1_000_055).collect::<Vec<_>>());
+        // Back by an hour in a night asleep: that's still a night.
+        last.store(57, Ordering::Relaxed);
+        let after = follow_by(&mut feed, &asked, start, 300, 8 * 3600, &mut told);
+        assert_eq!(names(&after)[..4], ["sequence", "57", "56", "58"]);
+        assert_eq!(told, (1_000_052..=1_000_057).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_count_that_cannot_be_right_does_not_stop_it() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        for wrong in [u64::MAX, u64::MAX - 1, 1 << 40] {
+            let counts = AtomicU32::new(0);
+            let (mut feed, asked) = server(move |name| match name.parse::<u64>() {
+                Err(_) if counts.fetch_add(1, Ordering::Relaxed) == 0 => count(wrong),
+                Err(_) => count(50),
+                Ok(50) => kill(999),
+                Ok(51) => kill(2000),
+                Ok(_) => (NONE, String::new()),
+            });
+            let start = feed.next_at;
+            let all = follow(&mut feed, &asked, start, 400);
+            assert!(names(&all).contains(&"51"), "{wrong}: {all:?}");
+            assert_eq!(feed.next, Some(52), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn reads_no_more_of_the_past_than_there_can_be() {
+        // As if all of them were new.
+        let (mut feed, asked) = server(|name| match name.parse::<u64>() {
+            Err(_) => count(5000),
+            Ok(..=5000) => kill(1_000_000),
+            Ok(_) => (NONE, String::new()),
+        });
+        let start = feed.next_at;
+        let all = follow(&mut feed, &asked, start, 290);
+        let past = names(&all)
+            .into_iter()
+            .filter(|n| !["sequence", "5001"].contains(n));
+        assert_eq!(past.count(), MOST_PAST as usize);
     }
 
     #[test]
@@ -866,7 +1129,7 @@ mod tests {
 
         // Dopamisk starts again.
         let source = Source::at(&feed.source.url).kept_in(&dir);
-        let mut feed = Feed::new(source, 1000, Instant::now());
+        let mut feed = Feed::new(source, BACK, Instant::now());
         let start = feed.next_at;
         let next_try = feed.source.next_try(start).expect("kills are missing");
         let left = next_try.duration_since(start).as_secs();
