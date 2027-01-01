@@ -244,7 +244,7 @@ impl IntelView {
     ) -> Self {
         let typed = cx.new(|cx| InputState::new(window, cx));
         let (found, pick_found) =
-            Choices::new(window, cx, |this: &mut Self, name: String, _, cx| {
+            Choices::searched(window, cx, |this: &mut Self, name: String, _, cx| {
                 this.state.update(cx, |s, cx| s.add(&name, cx))
             });
         let (expires, pick_expiry) = Choices::new(window, cx, |this: &mut Self, secs, _, cx| {
@@ -330,7 +330,7 @@ impl IntelView {
         let intel = self.shared.config(cx).intel.clone();
         while self.regions.len() < intel.channels.len() {
             let i = self.regions.len();
-            let choices = Choices::new(window, cx, move |this: &mut Self, region, _, cx| {
+            let choices = Choices::searched(window, cx, move |this: &mut Self, region, _, cx| {
                 let channels = &this.shared.config(cx).intel.channels;
                 if let Some(name) = channels.get(i).map(|c| c.name.clone()) {
                     this.state

@@ -10,7 +10,9 @@ use gpui_component::input::Escape;
 use super::MiningWindowView;
 use crate::eve_data::universe;
 use crate::mining::sessions::{could_be, Tab};
-use crate::panel::kit::{icons, set_text, InputEvent, InputState, MenuItem, TabName, TextInput};
+use crate::panel::kit::{
+    icons, search, set_text, InputEvent, InputState, MenuItem, TabName, TextInput,
+};
 use crate::panel::mining::FULL;
 use crate::panel::theme::size;
 use crate::panel_bridge::{self, UiRequest};
@@ -131,7 +133,9 @@ impl MiningWindowView {
         let ores: Vec<u32> = fresh.scan.survey.ores.keys().copied().collect();
         let names = could_be(&ores).into_iter();
         let names = names.map(|name| item(name, Some(name.to_string())));
-        Some(MenuItem::submenu(LABEL, names.collect()).filtered(true))
+        let names: Vec<_> = names.collect();
+        let long = search::is_long(names.len());
+        Some(MenuItem::submenu(LABEL, names).filtered(long))
     }
 
     pub(super) fn open_menu(

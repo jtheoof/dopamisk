@@ -26,8 +26,8 @@ use crate::eve_settings::later::Later;
 use crate::eve_settings::sync::Applied;
 use crate::eve_settings::sync::{Base, Plan, Scan};
 use crate::panel::kit::{
-    picture, set_text, ButtonRow, Checkbox, Choices, Dropdown, FormRow, GroupHeader, HelpIcon,
-    InputEvent, InputState, Section, SelectItem, StepAction, TextInput, Tip,
+    self, picture, set_text, ButtonRow, Checkbox, Choices, Dropdown, FormRow, GroupHeader,
+    HelpIcon, InputEvent, InputState, Section, SelectItem, StepAction, TextInput, Tip,
 };
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::pilots::pictures::Picture;
@@ -302,11 +302,17 @@ impl SelectItem for BackupChoice {
     }
 }
 
+/// Names to pick from, as they are.
+fn named(names: &[String]) -> Vec<kit::Choice<String>> {
+    let choice = |name: &String| kit::Choice::new(name.clone(), name.clone());
+    names.iter().map(choice).collect()
+}
+
 /// An account's row: its name, its profile, a character to add.
 struct AccountRow {
     name: Entity<InputState>,
-    profile: Choices<String>,
-    add: Choices<String>,
+    profile: Choices<kit::Choice<String>>,
+    add: Choices<kit::Choice<String>>,
     _subs: [Subscription; 3],
 }
 
@@ -318,8 +324,8 @@ pub struct SyncPage {
     dir: Entity<InputState>,
     detect_name: Entity<InputState>,
     keep: Entity<InputState>,
-    gfx_from: Choices<String>,
-    gfx_to: Choices<String>,
+    gfx_from: Choices<kit::Choice<String>>,
+    gfx_to: Choices<kit::Choice<String>>,
     restore: Choices<BackupChoice>,
     accounts: HashMap<u64, AccountRow>,
     _subs: Vec<Subscription>,
@@ -380,10 +386,10 @@ impl Page for SyncPage {
         // The portraits, and who there is.
         subs.push(cx.observe(&shared.pilots, |_, _, cx| cx.notify()));
         subs.push(cx.observe(files, |_, _, cx| cx.notify()));
-        let (gfx_from, s1) = Choices::new(window, cx, |this: &mut Self, p, _, cx| {
+        let (gfx_from, s1) = Choices::searched(window, cx, |this: &mut Self, p, _, cx| {
             this.send(SyncMsg::GfxFrom(p), cx)
         });
-        let (gfx_to, s2) = Choices::new(window, cx, |this: &mut Self, p, _, cx| {
+        let (gfx_to, s2) = Choices::searched(window, cx, |this: &mut Self, p, _, cx| {
             this.send(SyncMsg::GfxTo(p), cx)
         });
         let (restore, s3) = Choices::new(window, cx, |this: &mut Self, dir, _, cx| {
@@ -478,8 +484,9 @@ impl SyncPage {
             self.show_keep(window, cx);
         }
         self.gfx_from
-            .set(profiles.clone(), gfx_from.as_ref(), window, cx);
-        self.gfx_to.set(profiles, gfx_to.as_ref(), window, cx);
+            .set(named(&profiles), gfx_from.as_ref(), window, cx);
+        self.gfx_to
+            .set(named(&profiles), gfx_to.as_ref(), window, cx);
         self.restore.set(backups, restore_pick.as_ref(), window, cx);
 
         // One row of widgets per account.
@@ -495,12 +502,12 @@ impl SyncPage {
             set_text(&row.name, &a.name, window, cx);
             let profile = a.profile_name().to_string();
             row.profile.set(
-                model::profile_options(&account_profiles, &a),
+                named(&model::profile_options(&account_profiles, &a)),
                 Some(&profile),
                 window,
                 cx,
             );
-            row.add.set(free.clone(), None, window, cx);
+            row.add.set(named(&free), None, window, cx);
         }
     }
 
@@ -509,10 +516,10 @@ impl SyncPage {
         let s1 = cx.subscribe_in(&name, window, move |this, input, ev: &InputEvent, _, cx| {
             this.on_text(input, ev, move |v| SyncMsg::AccountName(id, v), None, cx)
         });
-        let (profile, s2) = Choices::new(window, cx, move |this: &mut Self, p, _, cx| {
+        let (profile, s2) = Choices::searched(window, cx, move |this: &mut Self, p, _, cx| {
             this.send(SyncMsg::AccountProfile(id, p), cx)
         });
-        let (add, s3) = Choices::new(window, cx, move |this: &mut Self, c, _, cx| {
+        let (add, s3) = Choices::searched(window, cx, move |this: &mut Self, c, _, cx| {
             this.send(SyncMsg::AccountAddCharacter(id, c), cx)
         });
         AccountRow {

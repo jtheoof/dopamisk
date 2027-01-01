@@ -196,15 +196,18 @@ impl Editor {
         }));
         // A dropdown that sets a value of the draft.
         macro_rules! choices {
-            ($set:expr) => {{
-                let (choices, sub) = Choices::new(window, cx, |this: &mut Self, v, _, cx| {
+            ($set:expr) => {
+                choices!(new, $set)
+            };
+            ($kind:ident, $set:expr) => {{
+                let (choices, sub) = Choices::$kind(window, cx, |this: &mut Self, v, _, cx| {
                     this.change(cx, |draft| $set(draft, v));
                 });
                 subs.push(sub);
                 choices
             }};
         }
-        let (near, sub) = Choices::new(window, cx, |this: &mut Self, place, window, cx| {
+        let (near, sub) = Choices::searched(window, cx, |this: &mut Self, place, window, cx| {
             let near = match place {
                 Place::AnyCharacter => Near::AnyCharacter,
                 Place::Character(name) => Near::Character(name),
@@ -230,7 +233,10 @@ impl Editor {
             place.to = n;
             place.from = place.from.min(n);
         });
-        let class = choices!(|d: &mut Draft, class: String| d.intel.ship_classes.push(class));
+        let class = choices!(searched, |d: &mut Draft, class: String| d
+            .intel
+            .ship_classes
+            .push(class));
         let area = choices!(|d: &mut Draft, area| d.sovereignty.area = area);
         let before = choices!(|d: &mut Draft, secs: u32| d.sovereignty.minutes = secs / 60);
         let (region, sub) = Choices::searched(window, cx, |this: &mut Self, region, _, cx| {
@@ -238,7 +244,7 @@ impl Editor {
         });
         subs.push(sub);
         let hostiles = choices!(|d: &mut Draft, n: u32| d.watchers.hostiles = n);
-        let channel = choices!(|d: &mut Draft, channel| d.chat.channel = channel);
+        let channel = choices!(searched, |d: &mut Draft, channel| d.chat.channel = channel);
         let over = choices!(|d: &mut Draft, secs| d.game.over_secs = secs);
         let pause = choices!(|d: &mut Draft, secs| d.set_pause(secs));
         // A field whose text goes to the draft as it's typed.

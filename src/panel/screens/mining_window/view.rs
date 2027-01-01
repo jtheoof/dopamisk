@@ -145,7 +145,7 @@ impl MiningWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (whose, pick) = Choices::new(window, cx, |this: &mut Self, who: String, _, cx| {
+        let (whose, pick) = Choices::searched(window, cx, |this: &mut Self, who: String, _, cx| {
             let crew = this.shared.crew.clone();
             crew.update(cx, |o, cx| {
                 if let Some(stacks) = o.asking.take() {

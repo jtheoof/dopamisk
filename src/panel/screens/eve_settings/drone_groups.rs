@@ -158,7 +158,7 @@ impl Page for DroneGroups {
     ) -> Self {
         let new_name = cx.new(|cx| InputState::new(window, cx));
         let name = cx.new(|cx| InputState::new(window, cx));
-        let (ship, ship_sub) = Choices::new(window, cx, |this: &mut Self, id, _, cx| {
+        let (ship, ship_sub) = Choices::searched(window, cx, |this: &mut Self, id, _, cx| {
             if let Some(character) = this.character(cx) {
                 this.picked.insert(character, id);
             }

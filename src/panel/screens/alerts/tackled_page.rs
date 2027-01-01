@@ -155,7 +155,7 @@ impl TackledPage {
         let discord = cx.new(|cx| TextareaState::new(window, cx));
         let steps = cx.new(|cx| TextareaState::new(window, cx));
         let ship = cx.new(|cx| InputState::new(window, cx));
-        let (ships, pick) = Choices::new(
+        let (ships, pick) = Choices::searched(
             window,
             cx,
             |this: &mut Self, ship: Option<String>, window, cx| {
@@ -164,7 +164,7 @@ impl TackledPage {
             },
         );
         let text_name = cx.new(|cx| InputState::new(window, cx));
-        let (texts, pick_text) = Choices::new(
+        let (texts, pick_text) = Choices::searched(
             window,
             cx,
             |this: &mut Self, text: Option<String>, window, cx| {

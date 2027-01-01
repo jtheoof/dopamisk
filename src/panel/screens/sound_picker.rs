@@ -87,23 +87,24 @@ impl SoundPicker {
                 cx.notify();
             }
         });
-        let (choices, pick) = Choices::new(window, cx, |this: &mut Self, played, window, cx| {
-            this.own_file = played == Played::File;
-            let sound = match played {
-                Played::Nothing => None,
-                Played::BuiltIn(sound) => Some(Sound::BuiltIn(sound)),
-                Played::Installed(path) => Some(Sound::File(path)),
-                Played::File => {
-                    let typed = this.typed(cx);
-                    this.kept.sound = Some(typed.clone());
-                    cx.emit(Picked::Typed(typed));
-                    return this.sync(window, cx);
-                }
-            };
-            this.kept.sound.clone_from(&sound);
-            cx.emit(Picked::Chosen(sound));
-            cx.notify();
-        });
+        let (choices, pick) =
+            Choices::searched(window, cx, |this: &mut Self, played, window, cx| {
+                this.own_file = played == Played::File;
+                let sound = match played {
+                    Played::Nothing => None,
+                    Played::BuiltIn(sound) => Some(Sound::BuiltIn(sound)),
+                    Played::Installed(path) => Some(Sound::File(path)),
+                    Played::File => {
+                        let typed = this.typed(cx);
+                        this.kept.sound = Some(typed.clone());
+                        cx.emit(Picked::Typed(typed));
+                        return this.sync(window, cx);
+                    }
+                };
+                this.kept.sound.clone_from(&sound);
+                cx.emit(Picked::Chosen(sound));
+                cx.notify();
+            });
         let file = cx.new(|cx| InputState::new(window, cx));
         let typing = cx.subscribe(&file, |this: &mut Self, _, ev: &InputEvent, cx| match ev {
             InputEvent::Change if this.own_file => {

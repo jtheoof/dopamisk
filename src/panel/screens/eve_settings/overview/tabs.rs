@@ -13,7 +13,7 @@ use super::blink::Places;
 use super::*;
 use crate::eve_settings::overview_setup::{label_room, relabel, restyle, ALL_BRACKETS, TAB_COLORS};
 use crate::panel::kit::{
-    commit_typing, set_text, Choices, Colors, Dropdown, InputEvent, InputState, TextInput,
+    commit_typing, search, set_text, Choices, Colors, Dropdown, InputEvent, InputState, TextInput,
 };
 use crate::panel::theme::font;
 
@@ -31,19 +31,25 @@ impl FilterChoice {
     }
 
     /// Its name, and what tells it from another of that name.
-    fn drawn(&self, whole: bool) -> gpui::Div {
+    fn parts(&self) -> (SharedString, Option<SharedString>) {
         let name = match self.name == ALL_BRACKETS {
             true => self.says.to_string(),
             false => filter_label(&self.name),
         };
         let rest = self.says.strip_prefix(&*name).unwrap_or_default().trim();
-        let rest = (whole && !rest.is_empty()).then(|| rest.to_string());
+        let rest = (!rest.is_empty()).then(|| rest.to_string().into());
+        (name.into(), rest)
+    }
+
+    /// `rest`: with what tells it from another, which is never cut off.
+    fn drawn(&self, rest: bool, says: impl Fn(SharedString) -> AnyElement) -> gpui::Div {
+        let (name, more) = self.parts();
         div()
             .flex()
             .gap(size::S4)
             .when_some(color_in(&self.name), |d, c| d.text_color(color(ink(c))))
-            .child(div().min_w_0().truncate().child(name))
-            .children(rest.map(|rest| div().flex_none().child(rest)))
+            .child(div().min_w_0().truncate().child(says(name)))
+            .children((more.filter(|_| rest)).map(|more| div().flex_none().child(says(more))))
     }
 }
 
@@ -56,15 +62,33 @@ impl SelectItem for FilterChoice {
 
     fn display_title(&self) -> Option<AnyElement> {
         // There's little room, and its colour says which it is.
-        Some(self.drawn(false).into_any_element())
+        Some(
+            self.drawn(false, |s| s.into_any_element())
+                .into_any_element(),
+        )
     }
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.drawn(true)
+        self.drawn(true, |s| s.into_any_element())
     }
 
     fn value(&self) -> &String {
         &self.name
+    }
+
+    fn matches(&self, typed: &str) -> bool {
+        search::finds(&[&self.says], typed)
+    }
+
+    fn render_highlighted(
+        &self,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        // All in its colour but what was typed.
+        let t = tokens(window, cx);
+        self.drawn(true, |s| search::marked(&s, typed, &t).into_any_element())
     }
 }
 
@@ -143,11 +167,12 @@ impl Overview {
     fn fields(id: usize, window: &mut Window, cx: &mut Context<Self>) -> Fields {
         let name = cx.new(|cx| InputState::new(window, cx));
         let hex_field = cx.new(|cx| InputState::new(window, cx));
-        let (filter, on_filter) = Choices::new(window, cx, move |this: &mut Self, to, _, cx| {
-            this.change_tab(id, cx, |tab| tab.filter = to);
-        });
+        let (filter, on_filter) =
+            Choices::searched(window, cx, move |this: &mut Self, to, _, cx| {
+                this.change_tab(id, cx, |tab| tab.filter = to);
+            });
         let (brackets, on_brackets) =
-            Choices::new(window, cx, move |this: &mut Self, to, _, cx| {
+            Choices::searched(window, cx, move |this: &mut Self, to, _, cx| {
                 this.change_tab(id, cx, |tab| tab.brackets = Some(to));
             });
         let on_name = cx.subscribe_in(&name, window, move |this, _, ev, _, cx| {
@@ -818,5 +843,18 @@ mod tests {
         for odd in ["", "#FFF", "red", "+12345", "#GG0000"] {
             assert_eq!(parse(odd), None, "{odd}");
         }
+    }
+
+    #[test]
+    fn what_tells_two_filters_apart_stays_whole() {
+        let parts = |name: &str, says: &str| {
+            let (name, rest) = FilterChoice::new(name, says.to_string()).parts();
+            (name.to_string(), rest.map(|rest| rest.to_string()))
+        };
+        let (name, blue) = ("Fleet Fight", Some("(Blue)".to_string()));
+        assert_eq!(parts(name, "Fleet Fight (Blue)"), (name.into(), blue));
+        assert_eq!(parts(name, name), (name.into(), None));
+        let all = ("Everything".to_string(), None);
+        assert_eq!(parts(ALL_BRACKETS, "Everything"), all);
     }
 }

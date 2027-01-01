@@ -17,6 +17,7 @@ use gpui_kit_assets::IconName;
 use super::button::Button;
 use super::frame::{self, Cut};
 use super::link::Link;
+use super::search;
 use crate::panel::theme::{color, size, text, tokens};
 
 /// A section: its title at header size in `text-strong`, regular weight, in
@@ -340,6 +341,7 @@ pub struct Truncated {
     id: ElementId,
     text: SharedString,
     note: Option<SharedString>,
+    typed: SharedString,
 }
 
 impl Truncated {
@@ -348,7 +350,14 @@ impl Truncated {
             id: id.into(),
             text: text.into(),
             note: None,
+            typed: SharedString::default(),
         }
+    }
+
+    /// With what was typed to find it underlined.
+    pub fn marked(mut self, typed: &SharedString) -> Self {
+        self.typed = typed.clone();
+        self
     }
 
     /// For the tooltip, also if nothing is cut off.
@@ -367,13 +376,20 @@ impl RenderOnce for Truncated {
             (false, note) => note,
         };
         let text = self.text.clone();
+        let says = match self.typed.is_empty() {
+            true => self.text.into_any_element(),
+            false => {
+                let t = tokens(window, cx);
+                search::marked(&self.text, &self.typed, &t).into_any_element()
+            }
+        };
         div()
             .id(self.id)
             .relative()
             .w_full()
             .truncate()
             .when_some(tip, |d, tip| d.tip(tip))
-            .child(self.text)
+            .child(says)
             .child(cut_off(text, cut))
     }
 }
