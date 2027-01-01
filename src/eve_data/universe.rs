@@ -8,7 +8,7 @@
 //! with y pointing down. Every system has its place in space.
 
 use serde::Deserialize;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const SDE_JSON: &str = include_str!("../../assets/eve/universe.json");
 
@@ -263,6 +263,20 @@ impl Universe {
         jumps
     }
 
+    /// The systems that `jumps` to `to` were counted from, of all that are as
+    /// near: none if there's no way.
+    pub fn nearest(&self, jumps: &HashMap<usize, u32>, to: usize) -> HashSet<usize> {
+        let Some(&far) = jumps.get(&to) else {
+            return HashSet::new();
+        };
+        let mut at = HashSet::from([to]);
+        for left in (0..far).rev() {
+            let next = at.iter().flat_map(|&i| &self.neighbours[i]).copied();
+            at = next.filter(|i| jumps.get(i) == Some(&left)).collect();
+        }
+        at
+    }
+
     /// The systems on a shortest way through gates from `from` to `to`,
     /// both included, if it's at most `max` jumps.
     pub fn route(&self, from: usize, to: usize, max: u32) -> Option<Vec<usize>> {
@@ -301,7 +315,6 @@ impl Universe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
 
     fn data() -> Universe {
         Universe::load().expect("assets/eve/universe.json loads")
@@ -320,6 +333,22 @@ mod tests {
             "update with the SDE API, not --from"
         );
         assert!(data.source.build_number.is_some());
+    }
+
+    #[test]
+    fn jumps_lead_back_to_where_they_start() {
+        let data = data();
+        let at = |name| data.find(name).unwrap();
+        let (jita, hed, sv5) = (at("Jita"), at("HED-GP"), at("SV5-8N"));
+        let jumps = data.jumps([jita, hed], u32::MAX);
+        assert_eq!(data.nearest(&jumps, sv5), [hed].into());
+        assert_eq!(data.nearest(&jumps, jita), [jita].into());
+        // As near to both.
+        let way = data.route(hed, jita, 100).unwrap();
+        let ends = [way[0], way[2]];
+        let jumps = data.jumps(ends, u32::MAX);
+        assert_eq!(data.nearest(&jumps, way[1]), ends.into());
+        assert!(data.nearest(&HashMap::new(), hed).is_empty());
     }
 
     #[test]

@@ -31,6 +31,7 @@ const TICK: Duration = Duration::from_secs(5);
 /// Who needs them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Viewer {
+    Map,
     Alerts,
 }
 
@@ -109,6 +110,16 @@ impl Timers {
     /// The first to start first.
     pub fn all(&self) -> &[Timer] {
         self.book.timers()
+    }
+
+    /// Whether EVE ever answered since it was first asked.
+    pub fn is_known(&self) -> bool {
+        self.book.is_known()
+    }
+
+    /// Whether the last answer didn't come.
+    pub fn is_silent(&self) -> bool {
+        self.failed > 0
     }
 
     /// `who` needs them, and whether they watch a fight that runs: then

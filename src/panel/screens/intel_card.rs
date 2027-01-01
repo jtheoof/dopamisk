@@ -143,6 +143,13 @@ pub fn named(system: usize, look: &Look) -> Div {
 }
 
 pub fn place(system: usize, t: &Tokens) -> Div {
+    let security = eve_data::universe().systems[system].security;
+    place_with(system, Rgb(security_color(security)), t)
+}
+
+/// The same, its security status in `ink`: on a picked row its own colour is
+/// hard to read.
+pub fn place_with(system: usize, ink: Rgb, t: &Tokens) -> Div {
     let system = &eve_data::universe().systems[system];
     let security = rounded_security(system.security);
     div()
@@ -154,9 +161,7 @@ pub fn place(system: usize, t: &Tokens) -> Div {
                 .text_color(color(t.text_strong))
                 .child(system.name.clone()),
         )
-        .child(
-            inked(div(), Rgb(security_color(system.security)), t).child(format!("{security:.1}")),
-        )
+        .child(inked(div(), ink, t).child(format!("{security:.1}")))
 }
 
 pub fn hostiles(count: u32) -> String {

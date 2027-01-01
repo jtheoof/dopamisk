@@ -172,17 +172,17 @@ impl MapView {
         let plates: Vec<(f32, XY)> = plates.collect();
         // Beside the list, and off the buttons. The legend isn't asked: it has
         // its strip, whatever is in it.
-        let (left, right) = match self.beside(cx) {
-            Some((wide, true)) => (wide, size.0),
-            Some((wide, false)) => (0.0, size.0 - wide),
-            None => (0.0, size.0),
-        };
+        let (left, right) = self.sides(cx);
         let whole = |((a, b), (c, d)): Area| ((a.floor(), b.floor()), (c.ceil(), d.ceil()));
         let buttons = self.buttons_at.get();
         // Where it is without the legend, which it keeps off too.
         let feed = map.settings.feed_at.unwrap_or(feed::HOME);
         let feed = feed::drawn(feed::place(feed, size, buttons.as_slice()));
-        let off = buttons.into_iter().chain([feed]).map(whole);
+        let off = buttons
+            .into_iter()
+            .chain([feed])
+            .chain(self.timers_cover(cx));
+        let off = off.map(whole);
         let room = Room {
             area: whole(((left + EDGE, EDGE), (right - EDGE, size.1 - EDGE))),
             off: off.collect(),

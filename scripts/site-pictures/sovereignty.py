@@ -1,9 +1,11 @@
-"""Who holds the systems of null security, all made up, for the picture of
-the map with Sovereignty: EVE's answers, and the alliances' drawn logos.
+"""Who holds the systems of null security and which of them are contested, all
+made up, for the pictures of the map with Sovereignty: EVE's answers, and the
+alliances' drawn logos.
 """
 
 import json
 import pathlib
+import time
 
 from PIL import Image, ImageDraw
 
@@ -14,12 +16,42 @@ ALLIANCES = {
 }
 
 
+# In how many minutes each fight starts, and the defender's score.
+TIMERS = {
+    "GE-8JV": (-100, 0.18),
+    "B-XJX4": (-48, 0.81),
+    "6X7-JO": (40.5, 0.6),
+    "SV5-8N": (310.5, 0.6),
+    "36N-HZ": (1860.5, 0.6),
+}
+BEGAN = time.time()
+
+
 def get(path):
-    """What EVE answers for who holds what. None: it's about something else."""
-    if path[-2:] != ["sovereignty", "systems"]:
+    """What EVE answers for who holds what, and for what's contested. None:
+    it's about something else."""
+    if path[-2:-1] != ["sovereignty"]:
         return None
     systems = json.loads(pathlib.Path("/seed/universe.json").read_text())["systems"]
     ids = [*ALLIANCES]
+    if path[-1] == "campaigns":
+        return [
+            {
+                "campaign_id": system,
+                "solar_system_id": system,
+                "constellation_id": constellation,
+                "structure_id": system,
+                "event_type": "ihub_defense",
+                "defender_id": ids[constellation % len(ids)],
+                "defender_score": TIMERS[name][1],
+                "attackers_score": round(1 - TIMERS[name][1], 2),
+                "start_time": time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(BEGAN + TIMERS[name][0] * 60)
+                ),
+            }
+            for system, name, _, constellation, *_ in systems
+            if name in TIMERS
+        ]
     # A constellation has one holder, and some systems nobody.
     return {
         "solar_systems": [
@@ -27,8 +59,8 @@ def get(path):
                 "solar_system_id": system,
                 "claim": {"alliance": {"alliance_id": ids[constellation % len(ids)]}},
             }
-            for system, _, _, constellation, security, *_ in systems
-            if security < 0 and system * 2654435761 % 2**32 // 2**7 % 9
+            for system, name, _, constellation, security, *_ in systems
+            if name in TIMERS or security < 0 and system * 2654435761 % 2**32 // 2**7 % 9
         ]
     }
 

@@ -118,11 +118,7 @@ impl MapView {
     pub(super) fn rows_space(&self, cx: &gpui::App) -> (Space, bool) {
         let map = self.state.read(cx);
         let size = map.lens.borrow().size;
-        let (left, right) = match self.beside(cx) {
-            Some((wide, true)) => (wide, size.0),
-            Some((wide, false)) => (0.0, size.0 - wide),
-            None => (0.0, size.0),
-        };
+        let (left, right) = self.sides(cx);
         let space = Space { size, left, right };
         if !map.settings.legend {
             return (space, false);

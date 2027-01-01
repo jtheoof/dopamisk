@@ -16,6 +16,7 @@ pub(super) mod follow;
 pub(super) mod menu;
 mod regions;
 mod rows;
+mod timers;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -44,7 +45,7 @@ use crate::intel::positions::now;
 use crate::intel::source::Source;
 use crate::intel::wormholes::Wormhole;
 use crate::map::chart::{Camera, Chart, Kind};
-use crate::map::colors::{self, age_color, notes, Inputs, Inside, Mode};
+use crate::map::colors::{self, age_color, notes, Contested, Inputs, Inside, Mode};
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
 use crate::map::mining::{self, Icons};
@@ -97,7 +98,7 @@ const ZOOM: f32 = 1.25;
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
     Space or 0 shows all of it. In a row per jump, zoom in before you move it. Enter shows where the character chosen beside Follow is, also with Follow off, F turns following on and off, Ctrl+F searches, Esc closes the cards \
-    that opened by themselves, then the one of the system you picked, then the Intel list. \
+    that opened by themselves, then the one of the system you picked, then the Intel list, then the one of sovereignty timers. \
     Click a system for its card, or a region's name to open it. On Regions, the arrow keys choose one \
     and Enter opens it. Right click a system, or press \
     Shift+F10, for what else you can do with it. Drag the Intel List button to move it.";
@@ -298,6 +299,11 @@ pub struct MapView {
     site_shown: Option<usize>,
     /// Where the list was drawn, from the map's corner.
     list_at: Rc<Cell<Option<Area>>>,
+    /// The same of the sovereignty timers.
+    timers_at: Rc<Cell<Option<Area>>>,
+    timers_scroll: ScrollHandle,
+    /// Which of the list's lines had the keyboard.
+    timer_focused: Option<usize>,
     /// What the keyboard is on inside the card.
     card_focus: FocusHandle,
     /// Where the legend was drawn, from the map's corner.
@@ -445,6 +451,9 @@ impl MapView {
             site_focused: None,
             site_shown: None,
             list_at: Rc::default(),
+            timers_at: Rc::default(),
+            timers_scroll: ScrollHandle::new(),
+            timer_focused: None,
             card_focus: cx.focus_handle(),
             legend_at,
             buttons_at,
@@ -508,7 +517,8 @@ impl MapView {
                 .map(|&m| Choice::new(m, m.name()).finds(m.finds()));
             Group::new(title, modes.collect())
         });
-        self.mode.set_groups(modes.into(), Some(&mode), window, cx);
+        self.mode
+            .set_groups(modes.into(), Some(&mode.filter()), window, cx);
         let ships = choices(Ship::ALL, |s| s.name().into());
         self.ship.set(ships, Some(&ship), window, cx);
         let filters = Filter::ALL.map(|(filter, label)| Choice::new(filter, label));
@@ -676,6 +686,8 @@ impl MapView {
             self.unpick(window, cx);
         } else if listing {
             self.show_list(false, window, cx);
+        } else if self.timers_open(cx).is_some() {
+            self.state.update(cx, |map, cx| map.show_timers(false, cx));
         }
     }
 
@@ -1475,6 +1487,10 @@ impl MapView {
             let ring = swatch(gpui::transparent_black()).border(size::MAP_RING);
             entry(ring.border_color(color(Rgb(*ink))), label.clone())
         });
+        let lit = (wanted && map.lights_fights()).then(|| {
+            let band = swatch(color(canvas::fight_fill(t)));
+            entry(band, "Constellation of a running fight".into())
+        });
         let mut intel = Vec::new();
         if wanted && !map.intel.is_empty() {
             let age = |age| color(Rgb(age_color(age)));
@@ -1497,6 +1513,7 @@ impl MapView {
         let (ships, left) = ships::named(there.into_iter());
         let missing = match (map.mode, colors) {
             (_, true) => None,
+            (Mode::Timers, _) => map.no_timers(cx).or(Some("No sovereignty timers here")),
             (Mode::JumpRange, _) => Some("Type a system to jump from"),
             (Mode::Mining, _) if map.sites.is_empty() => Some("No mining sites known yet"),
             (Mode::Mining, _) => Some("No such sites known here"),
@@ -1593,6 +1610,7 @@ impl MapView {
                 entry(swatch(ink).when(again, |d| d.invisible()), label)
             }))
             .children(hollow)
+            .children(lit)
             .children(missing.map(|said| div().text_color(color(t.text_secondary)).child(said)))
             .children(to_sources)
             .when(colors && !intel.is_empty(), |d| d.child(div().h(size::S4)))
@@ -1818,7 +1836,7 @@ impl MapView {
         // What they read of the lens, before it's taken to move: the list,
         // and the button that lists the intel.
         let list = self.covered(map.lens.borrow().size, cx);
-        let feed = self.feed_area(cx);
+        let (feed, timers) = (self.feed_area(cx), self.timers_cover(cx));
         let mut lens = map.lens.borrow_mut();
         lens.go(&map.chart, map.rows.as_deref());
         let (w, h) = lens.size;
@@ -1833,7 +1851,7 @@ impl MapView {
         };
         // The list, and the card of the system picked: no popup for that
         // one.
-        let mut covered: Vec<Area> = list.into_iter().collect();
+        let mut covered: Vec<Area> = list.into_iter().chain(timers).collect();
         covered.extend(self.card.map(|card| card.area));
         // Nor for the one whose menu is open, which it would be under.
         let menu_of = self.menu_of.map(|(system, _)| system);
@@ -2194,7 +2212,7 @@ impl MapView {
         });
         let holders = held.filter_map(|node| match map.painted.inside(node.system)? {
             Inside::Holder(holder) => Some(holder),
-            Inside::Count(_) => None,
+            Inside::Count(_) | Inside::Starts(_) | Inside::Runs(_) => None,
         });
         // In one order, or they'd be asked for again.
         let holders: BTreeSet<Holder> = holders.collect();
@@ -2404,6 +2422,7 @@ impl MapView {
             let name = || status.names.get(holder).cloned();
             logos.contains(holder).then(name).flatten()
         };
+        let (timers, defenders) = (map.timers.clone(), map.defenders.clone());
         let notes = move |system: usize, all: bool| {
             let holder = status.holders.as_ref().and_then(|h| h.get(&system));
             // Its logo says it.
@@ -2418,6 +2437,11 @@ impl MapView {
                 sites: &sites,
                 filter,
                 pictured: &pictured,
+                contested: Contested {
+                    timers: &timers,
+                    names: Some(&defenders),
+                    now,
+                },
             };
             notes(mode, &inputs, system, all, now)
         };
@@ -2446,6 +2470,7 @@ impl MapView {
                 .chain(self.buttons_at.get())
                 .chain(self.legend_shown())
                 .chain([self.feed_area(cx)])
+                .chain(self.timers_cover(cx))
                 .chain(rows::taken(map, &numbers))
                 .collect(),
             origin: map.lens.borrow().origin,
@@ -2573,6 +2598,7 @@ impl MapView {
         let no_legend = self.legend_at.no_room.get();
         let legend = legend.map(|d| d.when(no_legend, |d| d.opacity(0.0)));
         let buttons = self.buttons(&t, cx);
+        let timers = self.timers(&t, window, cx);
         let popups = self.popups(&t, window, cx);
         let card = self.card(&t, window, cx);
         let list = list.zip(self.list_opens(cx)).map(|(list, opens)| {
@@ -2615,6 +2641,7 @@ impl MapView {
             .children(own_tip)
             .children(legend)
             .child(buttons)
+            .children(timers)
             .children(popups)
             .children(card)
             .children(list)

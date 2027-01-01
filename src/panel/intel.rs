@@ -273,6 +273,15 @@ impl Intel {
         (Rc::new(places), Rc::new(jumps))
     }
 
+    /// The character `jumps` to a system are counted from, and where they are:
+    /// of some as near, the first in the order of the Characters page.
+    pub fn nearest(&self, system: usize) -> Option<(&str, usize)> {
+        let from = eve_data::universe().nearest(&self.jumps, system);
+        let mut all = self.positions.iter();
+        let (name, at) = all.find(|(_, at)| from.contains(at))?;
+        Some((name, *at))
+    }
+
     /// From when on a wormhole counts, in Unix time.
     pub fn wormholes_since(&self) -> i64 {
         let intel = self.settings.lock().map(|s| s.intel.clone());
@@ -473,6 +482,25 @@ mod tests {
         assert_eq!(to_next_minute(secs(180)), secs(60));
         let left = Duration::from_millis(60_500);
         assert_eq!(to_next_minute(left), Duration::from_millis(500));
+    }
+
+    #[test]
+    fn the_nearest_character_is_the_first_of_those_as_near() {
+        let data = eve_data::universe();
+        let at = |name| data.find(name).unwrap();
+        let (hed, sv5) = (at("HED-GP"), at("SV5-8N"));
+        let here = |name: &str, system| (name.to_string(), system);
+        let mut intel = Intel::default();
+        let all = vec![
+            here("Ana Prime", at("Jita")),
+            here("Bram Testpilot", hed),
+            here("Cleo Sample", hed),
+        ];
+        (intel.positions, intel.jumps) = intel.placed(all);
+        assert_eq!(intel.nearest(sv5), Some(("Bram Testpilot", hed)));
+        assert_eq!(intel.nearest(at("Jita")), Some(("Ana Prime", at("Jita"))));
+        (intel.positions, intel.jumps) = intel.placed(Vec::new());
+        assert_eq!(intel.nearest(sv5), None);
     }
 
     #[test]

@@ -55,7 +55,6 @@ impl Book {
     }
 
     /// Whether EVE ever answered since it started to look.
-    #[cfg(test)]
     pub fn is_known(&self) -> bool {
         self.answered.is_some()
     }

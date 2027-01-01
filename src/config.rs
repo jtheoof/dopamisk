@@ -838,7 +838,8 @@ struct OldReports {
 #[serde(default)]
 pub struct MapSettings {
     /// What systems are coloured by: `security`, `hostiles`, `jumps`,
-    /// `kills`, `pods`, `npc-kills`, `sovereignty`, `mining` or `jump-range`.
+    /// `kills`, `pods`, `npc-kills`, `sovereignty`, `sovereignty-timers`,
+    /// `mining` or `jump-range`.
     pub colors: String,
     /// The regions open in tabs, by name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -908,6 +909,10 @@ pub struct MapSettings {
     pub feed_open: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub options_open: bool,
+    /// With `sovereignty`, it has the timers and lists them, not who holds
+    /// what.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub timers_open: bool,
     /// Where the button that lists the intel was moved to. Unset, it's at
     /// the top right.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -993,6 +998,7 @@ impl Default for MapSettings {
             from: None,
             feed_open: false,
             options_open: false,
+            timers_open: false,
             feed_at: None,
         }
     }

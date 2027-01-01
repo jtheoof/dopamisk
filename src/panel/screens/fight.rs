@@ -9,6 +9,11 @@ use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::sovereignty::timer::{nodes, Timer};
 
+/// How high it is.
+pub fn high() -> f32 {
+    f32::from(size::S4 * 2. + size::METER + size::S2 * 2. + size::MAP_FACT * 2.)
+}
+
 /// None if it hasn't started, or EVE doesn't say.
 pub fn stands(timer: &Timer, now: i64, t: &Tokens) -> Option<Div> {
     let (score, needs) = timer.score_at(now).zip(timer.needs(now))?;
@@ -17,6 +22,8 @@ pub fn stands(timer: &Timer, now: i64, t: &Tokens) -> Option<Div> {
             .flex()
             .justify_between()
             .gap(size::S8)
+            .h(size::MAP_FACT)
+            .items_center()
             .text_size(text::DETAIL)
             .child(left)
             .child(right)

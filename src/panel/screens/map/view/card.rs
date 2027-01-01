@@ -18,7 +18,7 @@ use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::intel::state::{Dated, Replaced};
 use crate::map::chart::Kind;
-use crate::map::colors::Mode;
+use crate::map::colors::{Mode, CONTESTED};
 use crate::map::mining;
 use crate::map::popup::{contains, make_room, overlaps, place, Area, Room, Side, Spot, XY};
 use crate::mining::book::{Now, Site};
@@ -36,12 +36,13 @@ use crate::panel::screens::map::own::{self, Own};
 use crate::panel::screens::map::popup::{self, rule, RULE};
 use crate::panel::screens::map::{canvas, Map, Tab};
 use crate::panel::screens::site_sources::{self, Mark, Sources};
-use crate::panel::screens::tackled;
+use crate::panel::screens::{fight, tackled};
 use crate::panel::theme::{color, size, text, GONE};
-use crate::panel::tokens::Tokens;
+use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
 use crate::scanner::thousands;
+use crate::sovereignty::timer::{clock, left, Timer};
 
 /// The most sites to mine in the card: a website could list any number.
 const SITES: usize = 40;
@@ -358,7 +359,8 @@ impl MapView {
                 self.intel_lines(system, cx) as f32
             };
         let held = self.held_high(system, cx);
-        let ruled = [held > 0.0, shown > 0.0, sites > 0.0, true];
+        let contest = self.contest_high(system, cx);
+        let ruled = [contest > 0.0, held > 0.0, shown > 0.0, sites > 0.0, true];
         let rules = ruled.iter().filter(|r| **r).count() as f32;
         // A line more where somebody watches.
         let watched = self.state.read(cx).eyes.contains_key(&system);
@@ -371,10 +373,78 @@ impl MapView {
             // Off the line below.
             + if sites > 0.0 { f32::from(size::S4) } else { 0.0 }
             + facts
+            + contest
             + held
             + buttons * f32::from(size::FORM_ROW);
         let least = rest + shown.min(rows_high(FEW_ROWS)) + sites.min(FEW_SITES);
         (shown, sites, rest + shown + sites, least)
+    }
+
+    /// Its sovereignty timer, while the map has them.
+    fn contest_of<'a>(&self, system: usize, cx: &'a gpui::App) -> Option<&'a Timer> {
+        let timers = &self.state.read(cx).timers;
+        timers.iter().find(|timer| timer.system == system)
+    }
+
+    fn contest_high(&self, system: usize, cx: &gpui::App) -> f32 {
+        let Some(timer) = self.contest_of(system, cx) else {
+            return 0.0;
+        };
+        let stands = match timer.score_at(now()) {
+            Some(_) => fight::high(),
+            None => 0.0,
+        };
+        // What it is, and who defends.
+        stands + f32::from(size::MAP_FACT * 2.)
+    }
+
+    /// How the fight over its Sovereignty Hub stands, or when it starts.
+    fn contest(&self, system: usize, t: &Tokens, cx: &gpui::App) -> Option<Div> {
+        let timer = self.contest_of(system, cx)?;
+        let now = now();
+        let row = || {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(size::S8)
+                .h(size::MAP_FACT)
+        };
+        let clock = clock(timer.start, now);
+        let when = match timer.is_running(now) {
+            true => format!("Running since {clock}"),
+            false => format!("In {}, {clock}", left(timer.start - now)),
+        };
+        let flag = gpui_component::Icon::new(icons::CONTESTED).size(size::ICON);
+        let what = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(size::S4)
+            .text_color(color(t.text_strong))
+            .child(flag.text_color(color(Rgb(CONTESTED))))
+            .child("Sovereignty Hub");
+        let names = &self.state.read(cx).defenders;
+        let name = timer.defender.and_then(|id| names.get(&id)).cloned();
+        let name = name.unwrap_or_else(|| "Unknown".into());
+        let quiet = color(t.text_secondary);
+        let part = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px(size::S8)
+            .child(
+                row()
+                    .child(what)
+                    .child(div().min_w_0().child(Truncated::new("contest", when))),
+            )
+            .children(fight::stands(timer, now, t))
+            .child(
+                row()
+                    .child(div().flex_none().text_color(quiet).child("Defender"))
+                    .child(div().min_w_0().child(Truncated::new("defender", name))),
+            );
+        Some(part)
     }
 
     /// The room for those of mine who are held there, or were lately.
@@ -421,7 +491,9 @@ impl MapView {
             (at.0 + around, at.1 + around),
         );
         let taken = self.covered(size, cx).into_iter();
-        let taken = taken.chain(self.buttons_at.get());
+        let taken = taken
+            .chain(self.buttons_at.get())
+            .chain(self.timers_cover(cx));
         let taken: Vec<Area> = taken.chain([self.feed_area(cx), system]).collect();
         let (area, more) = grown(card.area, more, least, size.1, &taken);
         Some(Card { area, more, ..card })
@@ -486,7 +558,10 @@ impl MapView {
         let picked = map.picked?;
         // What they read of the lens, before it's taken to move.
         let (beside, feed) = (self.beside(cx), self.feed_area(cx));
-        let list = self.covered(map.lens.borrow().size, cx);
+        let (list, timers) = (
+            self.covered(map.lens.borrow().size, cx),
+            self.timers_cover(cx),
+        );
         let mut lens = map.lens.borrow_mut();
         lens.go(&map.chart, map.rows.as_deref());
         let (w, h) = lens.size;
@@ -532,11 +607,13 @@ impl MapView {
             true => ((0.0, 0.0), (wide, h)),
             false => ((w - wide, 0.0), (w, h)),
         });
-        let buttons = self.buttons_at.get().into_iter().chain([feed]);
+        let buttons = (self.buttons_at.get().into_iter())
+            .chain([feed])
+            .chain(timers.iter().copied());
         let buttons: Vec<Area> = buttons.collect();
         let off: Vec<Area> = side.into_iter().chain(buttons.iter().copied()).collect();
         let near: Vec<Area> = list.into_iter().chain(buttons).collect();
-        let only_list: Vec<Area> = list.into_iter().collect();
+        let only_list: Vec<Area> = list.into_iter().chain(timers).collect();
         // What it had better not cover either.
         let soft = self.popups.iter().filter(|p| p.system != picked);
         let soft = soft.map(|p| p.area).chain(self.legend_at.get());
@@ -817,6 +894,7 @@ impl MapView {
             let sites = self.sites(&sites, high, t, window, cx);
             sites.h(px(high)).mb(size::S4)
         });
+        let contest = self.contest(system, t, cx);
         let held = tackled::lately(system, &self.state.read(cx).shared, t, cx);
         let held = (!held.is_empty()).then(|| div().flex().flex_col().flex_none().children(held));
         let name = self.state.read(cx).data.systems[system].name.clone();
@@ -884,6 +962,7 @@ impl MapView {
                     ),
             )
             .child(summary)
+            .children(contest.map(|c| ruled(c, t)).into_iter().flatten())
             .children(held.map(|held| ruled(held, t)).into_iter().flatten())
             .children(rows.map(|rows| ruled(rows, t)).into_iter().flatten())
             .children(sites.map(|sites| ruled(sites, t)).into_iter().flatten())

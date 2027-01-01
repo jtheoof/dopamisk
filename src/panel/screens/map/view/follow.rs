@@ -234,7 +234,7 @@ impl MapView {
                     .id("follow-whom")
                     .flex_none()
                     .w(size::MAP_SEARCH)
-                    .tip("Whom the map follows, and Focus Current Location shows")
+                    .tip("Whom the map follows, where distances start, and whom Focus Current Location shows")
                     .child(whom),
             )
             .when(blind, |d| {

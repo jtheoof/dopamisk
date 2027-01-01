@@ -473,6 +473,21 @@ look at others with the same remainder: when they're wrong too, that
 place in the list has changed; when colours no longer go with the
 remainder, the list's length has.
 
+**Sovereignty's timers**, which the flag button puts in place of the holders, have four
+blues of their own, ours and the same in every theme. Brighter is sooner:
+
+| | Colour | Circle |
+|---|---|---|
+| The fight runs | `#62b5f0` | a ring, as much of it as the defender's score, which is in it |
+| It starts within an hour | `#a5d8ff` | full, with the time left |
+| Within a day | `#4c93c8` | full, with the time left |
+| Later | `#2f5a7a` | full, with the time left |
+
+The constellation of a running fight has a band behind its systems and gates, 16% of the
+first blue in the background, as its command nodes can be anywhere in there. It's there
+with the holders too, but not in Nearby's rows, nor from so far that it would only be a blot.
+The legend names it.
+
 **Mining**: the client's map of ore anomalies, which has two blues and the
 grey of a system without any (measured in December 2026). Ours mean what
 Dopamisk knows:
@@ -2595,7 +2610,8 @@ at, ours as well:
   Intel if its card still opens. What's new elsewhere, for a minute,
   doesn't change with it. The × at its top right is as big as a row, 24 px;
   Escape, wherever the focus is, closes all that opened by themselves, then
-  the card of the system picked, then the list below. One that was closed
+  the card of the system picked, then the list below, then the one
+  of sovereignty timers. One that was closed
   opens by itself again only for newer intel, and none takes its place. Two
   at most open by themselves.
 - **The system picked has a fuller card instead**: see below.
@@ -2717,6 +2733,22 @@ itself shows all intel, whatever is chosen there.
   it.
 - **What's typed in its search** does nothing to the map, whose keys are
   letters too.
+
+**Sovereignty Timers** are a list over the map, as intel's is, with the Sovereignty
+filter alone:
+
+- **Its button** is a flag at the top left, "Show Sovereignty Timers" and "Hide
+  Sovereignty Timers", with how many there are in New Eden. It switches the map too: from
+  who holds what to the timers, and back. Unlike intel's it stays where it is.
+- **The list** has those that run under "Running", then the others under "Next". A row
+  has the circle the map has, the system with its region, the defender below, and at the
+  right how it stands, its time and the jumps, "–" if no gates lead there. Times are
+  EVE's, which the header says once. A press picks the system, in another region too, and
+  its row has the `selected` fill as long.
+- **If EVE doesn't answer**, a line on top says so, and that these may not be up to date.
+  "No sovereignty timers now" is only said when EVE answered that.
+- **What EVE doesn't tell** isn't filled in: who attacks, who won, where the nodes are.
+  A defender whose name isn't known is "Unknown".
 
 Ships reported are small symbols around their system, their classes told
 apart by shape and not by colour. Friends' are in `friend`, with a small
