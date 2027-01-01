@@ -21,13 +21,14 @@ use super::{eyes, ships, Lens};
 use crate::clock::ago;
 use crate::eve_data::universe::Universe;
 use crate::map::bridges::Lines;
-use crate::map::chart::{Camera, Chart, Crosses, Gate, Kind, Stub};
-use crate::map::colors::{self, security_color, Note, Painted};
-use crate::map::intel::{Age, Intel, Layer};
+use crate::map::chart::{Camera, Chart, Crosses, Gate, Kind, Stub, MAX_GAP};
+use crate::map::colors::{self, security_color, short_count, Inside, Note, Painted};
+use crate::map::intel::{self, Age, Intel, Layer};
 use crate::map::mining::{self, Icons};
 use crate::map::popup::{contains, leader};
 pub use crate::map::popup::{Area, XY};
 use crate::map::rows::{Rows, Seen};
+use crate::map::status::Holder;
 use crate::map::watch::{Eye, Eyes};
 use crate::panel::kit::assets;
 use crate::panel::screens::intel_card;
@@ -40,6 +41,10 @@ use crate::panel::tokens::{Rgb, Tokens};
 const NAMES: f32 = 40.0;
 const NOTES: f32 = 75.0;
 pub(super) const CLOSE: f32 = 45.0;
+/// And from here on who holds a system under its name, as well as its logo:
+/// a name of `HOLDER` characters ends before the next system's rings.
+const HOLDERS: f32 = 200.0;
+const HOLDER: usize = 24;
 /// Closer than this, systems can't be kept off.
 const APART: f32 = 8.0;
 /// On New Eden, plates this close are one.
@@ -49,6 +54,33 @@ const MARKED: f32 = 2.2;
 /// A system's radius: this much of that distance, between these.
 const RADIUS: f32 = 0.1;
 const RADII: (f32, f32) = (1.5, 6.0);
+/// Closer than this a system with something in its circle grows for it, so
+/// much a pixel, to this radius: then there's room for it.
+const GROWS: f32 = 60.0;
+const GROWTH: f32 = 0.4;
+const ROOMIER: f32 = 18.0;
+/// From where that's a quarter of the way to the next system, in width, it
+/// grows on, to this at the closest: as EVE's.
+const GROWS_ON: f32 = 144.0;
+pub const LARGEST: f32 = 38.0;
+/// The radius from which on it's there: where there's room for three digits.
+const ROOMY: f32 = 12.0;
+/// The size of its number, from each radius on.
+const NUMBERS: [(f32, Pixels); 5] = [
+    (34.0, text::FIGURE),
+    (28.0, text::TITLE),
+    (22.0, text::HEADER),
+    (16.0, text::DETAIL),
+    (0.0, text::COUNT),
+];
+/// A digit's height, in its size; and what's left free beside a number.
+const DIGIT: f32 = 0.72;
+const NUMBER_AIR: f32 = 0.8;
+/// The ring around a logo.
+const LOGO_RING: f32 = 2.0;
+/// How big logos are asked for, the last as in the largest circle: drawn at
+/// less than two thirds of its size, a picture shimmers.
+pub const LOGOS: [f32; 3] = [32.0, 48.0, (LARGEST - LOGO_RING) * 2.0];
 /// Gates stop this short of a system, where there's room.
 pub(super) const GATE_GAP: f32 = 4.0;
 const GATE_WIDTH: f32 = 1.5;
@@ -95,6 +127,9 @@ const PICKED_MARK: f32 = 2.0;
 const LEADING: f32 = 1.2;
 /// The most lines new intel shows by itself.
 const INTEL_LINES: usize = 3;
+/// And how many characters of each: longer ones had room only far from
+/// their system.
+const INTEL_WIDTH: usize = 40;
 
 /// A line from edge to edge of its square.
 const LINE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 3.25h8v1.5H0z"/></svg>"#;
@@ -144,6 +179,8 @@ pub struct Names {
     /// The plates, and the systems each tells of: the one its line goes to
     /// first.
     plates: Vec<(Area, Vec<usize>)>,
+    /// How big the systems are that grew for what's in them.
+    grown: HashMap<usize, f32>,
 }
 
 impl Names {
@@ -170,6 +207,12 @@ pub struct Scene {
     pub notes: Box<dyn Fn(usize, bool) -> Vec<Note>>,
     /// They're said from afar too, of the system pointed at.
     pub notes_afar: bool,
+    /// The line that says what's in the circle of the one pointed at is.
+    pub says_inside: bool,
+    /// Who holds a system, if it's their logo that says it.
+    pub holder: Box<dyn Fn(usize) -> Option<String>>,
+    /// The logos of who holds systems in sight, as far as they're there.
+    pub logos: HashMap<Holder, Arc<RenderImage>>,
     pub intel: Rc<Layer>,
     /// Without who is in Local where somebody watches.
     pub news: Rc<Layer>,
@@ -367,6 +410,8 @@ pub struct OnTop {
     pointed: Option<Label>,
     /// Those under the labels that a plate must not dim.
     dots: Vec<Dot>,
+    /// What's in them.
+    filled: Vec<Filled>,
     /// Nor the rings of what's reported: where, their radius,
     /// their width and their colour.
     rings: Vec<(XY, f32, f32, Hsla)>,
@@ -393,7 +438,7 @@ impl OnTop {
                 label.paint_plate(background, window);
             }
         });
-        self.paint_dots(t, window);
+        self.paint_dots(t, window, cx);
         window.paint_layer(|window| {
             for label in &self.labels {
                 label.paint_text(t, window, cx);
@@ -401,19 +446,65 @@ impl OnTop {
         });
         if let Some(label) = &self.pointed {
             window.paint_layer(|window| label.paint_plate(background, window));
-            self.paint_dots(t, window);
+            self.paint_dots(t, window, cx);
             window.paint_layer(|window| label.paint_text(t, window, cx));
         }
     }
 
-    fn paint_dots(&self, t: &Tokens, window: &mut Window) {
+    fn paint_dots(&self, t: &Tokens, window: &mut Window, cx: &mut App) {
         window.paint_layer(|window| {
             self.dots.iter().for_each(|dot| dot.paint(window));
+            self.filled.iter().for_each(|f| f.paint_ground(t, window));
             self.own.iter().for_each(|own| own.paint(t, window));
             for &(at, r, width, ink) in &self.rings {
                 ring(at, r, width, ink, window);
             }
         });
+        window.paint_layer(|window| {
+            self.filled.iter().for_each(|f| f.paint(window, cx));
+        });
+    }
+}
+
+/// What's in a system's circle, `r` in radius.
+#[derive(Clone)]
+struct Filled {
+    node: usize,
+    at: XY,
+    r: f32,
+    what: Filling,
+}
+
+#[derive(Clone)]
+enum Filling {
+    Number(Box<ShapedLine>),
+    Logo(Arc<RenderImage>),
+}
+
+impl Filled {
+    /// What's behind a logo, which isn't all there: its holder's colour
+    /// stays as a ring.
+    fn paint_ground(&self, t: &Tokens, window: &mut Window) {
+        if let Filling::Logo(_) = self.what {
+            let r = self.r - LOGO_RING;
+            disc(self.at, r, color(t.map_background), window);
+        }
+    }
+
+    fn paint(&self, window: &mut Window, cx: &mut App) {
+        let (x, y) = self.at;
+        match &self.what {
+            Filling::Number(said) => {
+                let high = said.ascent + said.descent;
+                let at = pt((x - f32::from(said.width) / 2.0, y - f32::from(high) / 2.0));
+                let _ = said.paint(at, high, TextAlign::Left, None, window, cx);
+            }
+            Filling::Logo(logo) => {
+                let r = self.r - LOGO_RING;
+                let at = around(self.at, r);
+                let _ = window.paint_image(at, at, Corners::all(px(r)), logo.clone(), 0, false);
+            }
+        }
     }
 }
 
@@ -784,6 +875,50 @@ impl Label {
         at.is_some()
     }
 
+    /// Has a line more under it, and under its sites' place, if nothing is
+    /// there: it stays where it is, and costs nobody their place.
+    fn add_line(&mut self, line: ShapedLine, taken: &mut Taken) -> bool {
+        // Under one that's over its system is the system.
+        if self.lone || self.spot == OVER {
+            return false;
+        }
+        let ((x, y), (w, h)) = (self.at, self.size);
+        let wide = w.max(f32::from(line.width));
+        let left = if self.is_on_left() { x + w - wide } else { x };
+        let (end, down) = (left + wide, line_height());
+        // What it gets wider by, and the line.
+        let beside = match self.is_on_left() {
+            true => ((left, y), (x, y + h)),
+            false => ((x + w, y), (end, y + h)),
+        };
+        let under = ((left, y + h), (end, y + h + down));
+        let sites = self.sites.as_ref().map(Sites::area);
+        let moved = sites.filter(|(at, _)| at.1 >= y + h);
+        let moved = moved.map(|(a, b)| ((a.0, a.1 + down), (b.0, b.1 + down)));
+        let mut areas = [Some(under), moved, (wide > w).then_some(beside)]
+            .into_iter()
+            .flatten();
+        if !areas.all(|area| taken.is_free_but(area, sites)) {
+            return false;
+        }
+        if let (Some(sites), Some((at, _))) = (&mut self.sites, moved) {
+            sites.at = at;
+        }
+        self.lines.push(vec![line]);
+        (self.at.0, self.size) = (left, (wide, h + down));
+        self.areas().for_each(|area| taken.add(area));
+        true
+    }
+
+    /// How far right of the others a line starts: those left of their
+    /// system end by it, but not a column of ores.
+    fn indent(&self, parts: &[(Part<'_>, f32, f32)]) -> f32 {
+        if !self.is_on_left() || !self.ores.is_empty() {
+            return 0.0;
+        }
+        self.size.0 - parts.last().map_or(0.0, |(_, x, wide)| x + wide)
+    }
+
     fn is_on_left(&self) -> bool {
         [2, 3, 7].contains(&self.spot)
     }
@@ -869,14 +1004,16 @@ impl Label {
         let mut areas: Vec<(Shown, Area)> = sites.map(|(i, a)| (Shown::Site(i), a)).collect();
         for line in 0..self.lines.len() {
             let y = self.at.1 + self.down_to(line);
-            for (part, x, wide) in self.parts(line) {
+            let parts = self.parts(line);
+            let indent = self.indent(&parts);
+            for (part, x, wide) in parts {
                 let shown = match part {
                     Part::Face(_) => Shown::Faces,
                     Part::Own(own) => Shown::Own(own),
                     Part::Wormhole(_) => Shown::Wormhole,
                     _ => continue,
                 };
-                let left = self.at.0 + x;
+                let left = self.at.0 + indent + x;
                 let end = (left + wide, y + self.high(line));
                 match areas.last_mut() {
                     Some((Shown::Faces, area)) if shown == Shown::Faces => area.1 = end,
@@ -982,15 +1119,19 @@ impl Label {
             let inside = x >= left && y >= top && x + w <= right && y + h <= bottom;
             inside && beside.is_free(((x, y), (x + w, y + h)))
         };
-        let first = spots[short.unwrap_or(0)];
+        let first = short.unwrap_or(0);
         let spot = beside.iter().find_map(|beside| {
-            let mut spots = [first].into_iter().chain(spots);
-            spots.find(|&spot| fits(spot, beside))
+            let mut order = [first].into_iter().chain(0..spots.len());
+            order.find(|&spot| fits(spots[spot], beside))
         });
-        self.at = spot.unwrap_or_else(|| {
-            let (x, y) = first;
-            (x.min(right - w).max(left), y.min(bottom - h).max(top))
-        });
+        self.spot = spot.unwrap_or(first);
+        self.at = spot.map_or_else(
+            || {
+                let (x, y) = spots[first];
+                (x.min(right - w).max(left), y.min(bottom - h).max(top))
+            },
+            |spot| spots[spot],
+        );
     }
 
     /// What's behind it is dimmed, not hidden: gates go on under names.
@@ -1008,8 +1149,10 @@ impl Label {
         }
         for line in 0..self.lines.len() {
             let (y, high) = (self.at.1 + self.down_to(line), self.high(line));
-            for (part, x, wide) in self.parts(line) {
-                let x = self.at.0 + x;
+            let parts = self.parts(line);
+            let indent = self.indent(&parts);
+            for (part, x, wide) in parts {
+                let x = self.at.0 + indent + x;
                 let up = (high - wide) / 2.0;
                 let square = |side: f32| square_at((x, y + up), side);
                 match part {
@@ -1095,6 +1238,8 @@ pub(super) fn icon(
     let _ = window.paint_svg(at, path.into(), Some(svg), unit, color(ink), cx);
 }
 
+/// The spot right over a system.
+const OVER: usize = 5;
 /// The order of a label's spots for one that's under its system.
 const UNDER_FIRST: [usize; 8] = [4, 0, 2, 1, 3, 5, 6, 7];
 
@@ -1137,12 +1282,51 @@ fn hollow(at: XY, r: f32, ink: Hsla, quiet: Hsla, background: Hsla, window: &mut
     );
 }
 
+/// Where systems are that something is seen of in `bounds`: names reach right
+/// of one, and a little below. Close up there's more around them, and more
+/// said.
+pub fn reach(bounds: Bounds<Pixels>, gap: f32) -> Bounds<Pixels> {
+    let (before, after) = match gap >= NOTES {
+        true => ((310.0, 150.0), LARGEST + PAST_SHIPS + RING + 4.0),
+        false => ((180.0, 60.0), 20.0),
+    };
+    Bounds::from_corners(
+        bounds.origin - pt(before),
+        bounds.bottom_right() + pt((after, after)),
+    )
+}
+
+/// Black or white, whichever is read better on `fill`.
+fn number_ink(fill: Rgb) -> Rgb {
+    let inks = colors::INKS.map(Rgb);
+    let [black, white] = inks.map(|ink| ink.contrast(fill));
+    inks[usize::from(white > black)]
+}
+
 fn ring(at: XY, r: f32, width: f32, ink: Hsla, window: &mut Window) {
     let ring = fill(around(at, r), gpui::transparent_black())
         .corner_radii(px(r))
         .border_widths(px(width))
         .border_color(ink);
     window.paint_quad(ring);
+}
+
+/// How far the ring of the player's things goes around a system of radius
+/// `r`: around that of what's `reported`, or of who's `there`.
+fn own_ring(r: f32, reported: bool, there: bool) -> f32 {
+    let mine = (r + RING).max(SMALLEST_RING);
+    match (reported, there) {
+        (true, _) => glow_radius(r) + OWN_ON_INTEL,
+        (_, true) => mine + OWN_RING,
+        _ => mine,
+    }
+}
+
+/// How much further out than others the name of a system of radius `r` starts,
+/// with the ring of the player's things going as far as `own`. Without: the
+/// larger it is, the further its rings go beside the name.
+fn room_for_rings(r: f32, own: Option<f32>) -> f32 {
+    own.map_or(1.5 + (r - RADII.1).max(0.0) * 0.1, |own| own - r)
 }
 
 /// The ring of a system with something of the player's.
@@ -1276,13 +1460,21 @@ pub(super) fn blend((a, b): Inks, len: f32) -> (Rgb, Option<Rgb>) {
 
 /// The segment with `gap` cut off each end; whole if little would be left.
 pub(super) fn shorten(a: XY, b: XY, gap: f32) -> (XY, XY) {
+    shorten_ends(a, b, (gap, gap))
+}
+
+/// The same, with as much cut off `a` and `b` as `gaps` says.
+pub(super) fn shorten_ends(a: XY, b: XY, gaps: (f32, f32)) -> (XY, XY) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = dx.hypot(dy);
-    if len <= 4.0 * gap {
+    if len <= 2.0 * (gaps.0 + gaps.1) {
         return (a, b);
     }
-    let (x, y) = (dx / len * gap, dy / len * gap);
-    ((a.0 + x, a.1 + y), (b.0 - x, b.1 - y))
+    let (x, y) = (dx / len, dy / len);
+    (
+        (a.0 + x * gaps.0, a.1 + y * gaps.0),
+        (b.0 - x * gaps.1, b.1 - y * gaps.1),
+    )
 }
 
 /// Whether the segment comes near the box, for leaving out what isn't
@@ -1293,28 +1485,60 @@ pub(super) fn touches(a: XY, b: XY, w: &Bounds<Pixels>) -> bool {
     a.0.max(b.0) >= left && a.0.min(b.0) <= right && a.1.max(b.1) >= top && a.1.min(b.1) <= bottom
 }
 
-/// A system's radius at this zoom.
+/// A system's radius at this zoom, with nothing in its circle.
 pub fn radius(gap: f32) -> f32 {
     (gap * RADIUS).clamp(RADII.0, RADII.1)
 }
 
-/// From the middle of a system to its mark: past the glow, and the ships
-/// with `ships`.
-pub fn clearance(gap: f32, ships: bool) -> f32 {
+/// The same with something in it.
+fn radius_filled(gap: f32) -> f32 {
+    let more = (gap - GROWS).max(0.0) * GROWTH;
+    let on = ((gap - GROWS_ON) / (MAX_GAP - GROWS_ON)).clamp(0.0, 1.0);
+    (radius(gap) + more).min(ROOMIER) + on * (LARGEST - ROOMIER)
+}
+
+/// Which of [`LOGOS`] is for the circles at this zoom.
+pub fn logo(gap: f32) -> usize {
+    let side = (radius_filled(gap) - LOGO_RING) * 2.0;
+    let last = LOGOS.len() - 1;
+    LOGOS.iter().position(|&s| s >= side).unwrap_or(last)
+}
+
+fn number_size(r: f32) -> Pixels {
+    let size = NUMBERS.iter().find(|(from, _)| r >= *from);
+    size.map_or(text::COUNT, |(_, size)| *size)
+}
+
+/// The radius of a system.
+pub fn radius_of(painted: &Painted, system: usize, gap: f32) -> f32 {
+    match painted.inside(system) {
+        Some(_) => radius_filled(gap),
+        None => radius(gap),
+    }
+}
+
+/// Whether circles are big enough at this zoom for what's in them.
+pub fn shows_inside(gap: f32) -> bool {
+    radius_filled(gap) >= ROOMY
+}
+
+/// From the middle of a system, `r` in radius, to its mark: past the glow,
+/// and the ships with `ships`.
+pub fn clearance(r: f32, gap: f32, ships: bool) -> f32 {
     let ships = ships && gap >= CLOSE;
     let past = if ships { PAST_SHIPS } else { 0.0 };
-    radius(gap).max(SMALLEST_RING / 2.0) + RING + 4.0 + past
+    r.max(SMALLEST_RING / 2.0) + RING + 4.0 + past
 }
 
 /// From the middle of a system to its popup or card: there's a line from
 /// its mark to that.
-pub fn aside(gap: f32, ships: bool) -> f32 {
-    clearance(gap, ships) + LEADER
+pub fn aside(r: f32, gap: f32, ships: bool) -> f32 {
+    clearance(r, gap, ships) + LEADER
 }
 
 /// From the middle of a system to the middles of the ships around it.
-pub fn to_ships(gap: f32) -> f32 {
-    radius(gap).max(SMALLEST_RING / 2.0) + RING + 2.0 + SHIPS_AT
+pub fn to_ships(r: f32) -> f32 {
+    r.max(SMALLEST_RING / 2.0) + RING + 2.0 + SHIPS_AT
 }
 
 /// Whether ships are drawn around systems at this zoom.
@@ -1332,9 +1556,11 @@ pub fn is_close(gap: f32) -> bool {
     gap >= NAMES
 }
 
-/// Where a stub ends, on screen.
-fn stub_end((x, y): XY, dir: XY) -> XY {
-    (x + dir.0 * STUB, y + dir.1 * STUB)
+/// Where a stub ends, on screen: as far from a large system, `r` in radius,
+/// as from others.
+fn stub_end((x, y): XY, dir: XY, r: f32) -> XY {
+    let long = STUB + (r - ROOMIER).max(0.0);
+    (x + dir.0 * long, y + dir.1 * long)
 }
 
 /// What's at a pixel of the map's window.
@@ -1370,10 +1596,18 @@ impl Lens {
         let camera = self.camera(chart);
         let (w, h) = self.size;
         let on_map = (at.0 - self.origin.0, at.1 - self.origin.1);
-        let node = chart.nearest(camera.to_chart(on_map, w, h), REACH / camera.scale);
-        let node = node.map(|n| {
+        let size = |n: usize| self.names.grown.get(&chart.nodes[n].system).copied();
+        let reach = match self.names.grown.is_empty() {
+            true => REACH,
+            false => LARGEST + ON_DOT,
+        };
+        let node = chart.nearest(camera.to_chart(on_map, w, h), reach / camera.scale);
+        let small = radius(camera.gap(chart));
+        let r = node.and_then(size).unwrap_or(small);
+        let node = node.and_then(|n| {
             let place = camera.to_screen(chart.nodes[n].at, w, h);
-            (Hit::Node(n), length(place, on_map))
+            let far = length(place, on_map);
+            (far <= REACH.max(r + ON_DOT)).then_some((Hit::Node(n), far))
         });
         let far = |&(region, end): &(u32, XY)| (Hit::Region(region), length(end, at));
         let dot = (self.names.ends.iter().map(far))
@@ -1384,7 +1618,7 @@ impl Lens {
         if chart.kind == Kind::NewEden && name.is_some() {
             return name;
         }
-        dot_or_name(dot, name, radius(camera.gap(chart)))
+        dot_or_name(dot, name, r)
     }
 
     /// What's there of my characters: of which system, and where.
@@ -1478,6 +1712,60 @@ impl Scene {
             // Nothing to say: there, but quiet.
             None => self.quiet(),
         }
+    }
+
+    /// The radius of a system.
+    pub(super) fn radius_of(&self, system: usize, gap: f32) -> f32 {
+        radius_of(&self.painted, system, gap)
+    }
+
+    /// That of a node, and what goes in its circle.
+    fn filled(
+        &self,
+        node: usize,
+        at: XY,
+        gap: f32,
+        shaped: &mut Shaped,
+        window: &Window,
+    ) -> Option<Filled> {
+        let system = self.chart.nodes[node].system;
+        // It comes once the system is there, as its name does.
+        let there = || self.seen_of(system) >= 1.0;
+        let inside = self.painted.inside(system).filter(|_| there())?;
+        let r = self.radius_of(system, gap);
+        let what = match inside {
+            Inside::Count(n) => {
+                Filling::Number(Box::new(self.number(system, n, r, shaped, window)))
+            }
+            // Until it's there the circle is as it is from afar.
+            Inside::Holder(holder) => Filling::Logo(self.logos.get(&holder)?.clone()),
+        };
+        Some(Filled { node, at, r, what })
+    }
+
+    /// As long as there's room for it, in the ink that's read best there.
+    fn number(
+        &self,
+        system: usize,
+        n: u32,
+        r: f32,
+        shaped: &mut Shaped,
+        window: &Window,
+    ) -> ShapedLine {
+        let size = number_size(r);
+        let fill = self.painted.systems[system].map_or(self.tokens.map_system, Rgb);
+        let ink = match self.painted.hollow.systems.contains(&system) {
+            true => fill,
+            false => number_ink(fill),
+        };
+        // At the height of its corners.
+        let half = f32::from(size) * DIGIT / 2.0;
+        let room = (r * r - half * half).sqrt() - NUMBER_AIR;
+        let shaped = RefCell::new(shaped);
+        let shape =
+            |said: &str| (shaped.borrow_mut()).shape(said.to_string().into(), size, ink, window);
+        let said = short_count(n, |said| f32::from(shape(said).width) / 2.0 <= room);
+        shape(&said)
     }
 
     fn quiet(&self) -> Hsla {
@@ -1594,23 +1882,21 @@ impl Scene {
         let chart = &*self.chart;
         let t = &self.tokens;
         let gap = camera.gap(chart);
+        // Of a system with nothing in its circle; the others are bigger.
         let r = radius(gap);
+        let size = |node: usize| self.radius_of(chart.nodes[node].system, gap);
         let place = |at: XY| {
             let (x, y) = camera.to_screen(at, w, h);
             (origin.0 + x, origin.1 + y)
         };
         let places: Vec<XY> = chart.nodes.iter().map(|n| place(n.at)).collect();
-        // Names reach right of a system, and a little below.
-        let near = Bounds::from_corners(
-            bounds.origin - pt((180.0, 60.0)),
-            bounds.bottom_right() + pt((20.0, 20.0)),
-        );
+        let near = reach(bounds, gap);
         let seen: Vec<usize> = (0..places.len())
             .filter(|&n| near.contains(&pt(places[n])))
             .collect();
         let stub = |s: &Stub| {
             let from = places[s.inside];
-            (from, stub_end(from, s.dir), s.outside)
+            (from, stub_end(from, s.dir, size(s.inside)), s.outside)
         };
         let ends: Vec<(XY, XY, usize)> = chart.stubs.iter().map(stub).collect();
         let in_sight = |(a, b, _): &&(XY, XY, usize)| touches(*a, *b, &near);
@@ -1625,7 +1911,10 @@ impl Scene {
         self.paint_bands(place, bounds, window);
         window.paint_layer(|window| {
             // Where names are, gates leave the systems some air.
-            let air = if gap >= CLOSE { r + GATE_GAP } else { 0.0 };
+            let air = |node: usize| match gap >= CLOSE {
+                true => size(node) + GATE_GAP,
+                false => 0.0,
+            };
             for g in &chart.gates {
                 let (a, b) = (places[g.a], places[g.b]);
                 let bend = self.bend(g, camera.scale);
@@ -1633,7 +1922,7 @@ impl Scene {
                 if !touches(a, b, &bounds) && !touches(over(a), over(b), &bounds) {
                     continue;
                 }
-                let (a, b) = shorten(a, b, air);
+                let (a, b) = shorten_ends(a, b, (air(g.a), air(g.b)));
                 let far = g.crosses == Crosses::Region && chart.kind == Kind::NewEden;
                 let out = g.crosses != Crosses::Nothing;
                 let system = |node: usize| chart.nodes[node].system;
@@ -1664,7 +1953,7 @@ impl Scene {
                 if !touches(a, b, &near) {
                     continue;
                 }
-                let (a, b) = shorten(a, b, r + GATE_GAP);
+                let (a, b) = shorten_ends(a, b, (size(stub.inside) + GATE_GAP, r + GATE_GAP));
                 let inks = self.gate_inks(chart.nodes[stub.inside].system, outside, STUB_GATE);
                 dashed(a, b, STUB_DASH, inks, window, cx);
             }
@@ -1681,25 +1970,30 @@ impl Scene {
         });
         // Over the gates, under the systems and the names.
         window.paint_layer(|window| {
-            let air = if gap >= CLOSE { r + GATE_GAP } else { 0.0 };
+            let air = |node: usize| match gap >= CLOSE {
+                true => size(node) + GATE_GAP,
+                false => 0.0,
+            };
             let ink = t.map_bridge;
             let mut paint = |a: XY, b: XY| {
                 if touches(a, b, &near) {
                     line_of(BRIDGE_WIDTH, Stroke::Solid, a, b, ink, window, cx);
                 }
             };
-            for way in &self.bridges.lines {
+            for (way, &(a, b)) in self.bridges.lines.iter().zip(&self.bridges.ends) {
                 let long = length(place(way.a), place(way.b)).max(1.0);
                 // As gates, off the systems if there's room.
-                let cut = if long > 4.0 * air { air / long } else { 0.0 };
+                let cut = |air: f32| if long > 4.0 * air { air / long } else { 0.0 };
+                let (cut, end) = (cut(air(a)), cut(air(b)));
                 let pieces = (long / BRIDGE_PIECE).ceil().clamp(1.0, 64.0);
-                let at = |i: f32| place(way.at(cut + (1.0 - 2.0 * cut) * i / pieces));
+                let at = |i: f32| place(way.at(cut + (1.0 - cut - end) * i / pieces));
                 for i in 0..pieces as usize {
                     paint(at(i as f32), at(i as f32 + 1.0));
                 }
             }
-            for &(a, b, _) in &bridge_ends {
-                let (a, b) = shorten(a, b, r + GATE_GAP);
+            for (stub, &(a, b, _)) in self.bridges.stubs.iter().zip(&bridge_ends) {
+                let air = (size(stub.inside) + GATE_GAP, r + GATE_GAP);
+                let (a, b) = shorten_ends(a, b, air);
                 paint(a, b);
             }
         });
@@ -1743,8 +2037,10 @@ impl Scene {
             let system = l.system?;
             Some(l.areas().map(move |area| (system, area)))
         };
+        let grown = seen.iter().filter(|&&n| size(n) > r);
         let names = Names {
             only_regions: false,
+            grown: grown.map(|&n| (chart.nodes[n].system, size(n))).collect(),
             regions: opens,
             ends,
             systems: (pointed.iter().chain(&labels))
@@ -1789,30 +2085,32 @@ impl Scene {
         });
         // Systems are close together from afar: the rings go over all of
         // them, the last reported on top.
-        let intel = |&n: &usize| Some((self.intel.get(&chart.nodes[n].system)?, places[n]));
-        let mut intel: Vec<(&Intel, XY)> = seen.iter().filter_map(intel).collect();
+        let intel = |&n: &usize| {
+            let around = glow_radius(size(n));
+            Some((self.intel.get(&chart.nodes[n].system)?, places[n], around))
+        };
+        let mut intel: Vec<(&Intel, XY, f32)> = seen.iter().filter_map(intel).collect();
         // A ring means to look out.
-        intel.retain(|(intel, _)| !intel.only_friends);
-        intel.sort_by_key(|(intel, _)| (!intel.clear, intel.time));
+        intel.retain(|(intel, ..)| !intel.only_friends);
+        intel.sort_by_key(|(intel, ..)| (!intel.clear, intel.time));
         window.paint_layer(|window| {
-            for (_, at) in &intel {
-                let gap = glow_radius(r) + INTEL_GAP;
-                disc(*at, gap, background, window);
+            for (_, at, around) in &intel {
+                disc(*at, around + INTEL_GAP, background, window);
             }
-            for (intel, at) in &intel {
+            for (intel, at, around) in &intel {
                 let ink = self.intel_color(intel).opacity(0.35);
-                disc(*at, glow_radius(r), ink, window);
+                disc(*at, *around, ink, window);
             }
             for &n in &seen {
                 let system = chart.nodes[n].system;
-                let mut dot = self.dot(system, places[n], r);
+                let mut dot = self.dot(system, places[n], size(n));
                 dot.fade(self.seen_of(system));
                 dot.paint(window);
             }
             for &(_, end, system) in &stubs {
                 self.dot(system, end, r * 0.7).paint(window);
             }
-            self.paint_rings(&places, &stubs, r, window);
+            self.paint_rings(&places, &stubs, gap, window);
         });
         window.paint_layer(|window| {
             for label in under.iter().filter(over_systems) {
@@ -1821,9 +2119,19 @@ impl Scene {
             for &n in &seen {
                 let system = chart.nodes[n].system;
                 if self.speaks(system) {
-                    self.dot(system, places[n], r).paint(window);
+                    self.dot(system, places[n], size(n)).paint(window);
                 }
             }
+        });
+        let filled: Vec<Filled> = (seen.iter())
+            .filter(|_| shows_inside(gap))
+            .filter_map(|&n| self.filled(n, places[n], gap, shaped, window))
+            .collect();
+        window.paint_layer(|window| {
+            filled.iter().for_each(|f| f.paint_ground(t, window));
+        });
+        window.paint_layer(|window| {
+            filled.iter().for_each(|f| f.paint(window, cx));
         });
         window.paint_layer(|window| {
             // The others that share the icons: rings would be one over the
@@ -1836,9 +2144,9 @@ impl Scene {
             own.iter().for_each(|own| own.paint(t, window));
         });
         // After all that has a ground: nothing covers a ring.
-        let ring_of = |&(intel, at): &(&Intel, XY)| {
+        let ring_of = |&(intel, at, around): &(&Intel, XY, f32)| {
             let width = if intel.is_fresh(self.now) { 2.0 } else { 1.0 };
-            (at, glow_radius(r), width, self.intel_color(intel))
+            (at, around, width, self.intel_color(intel))
         };
         let rings: Vec<(XY, f32, f32, Hsla)> = intel.iter().map(ring_of).collect();
         window.paint_layer(|window| {
@@ -1866,10 +2174,15 @@ impl Scene {
         });
         let ring = self.ring(&places, gap);
         let marks = self.marks(&places, origin, gap);
+        let under = self.nodes_under(over.iter().chain(&pointed), &places, &seen, gap);
+        let dot = |&n: &usize| self.dot(chart.nodes[n].system, places[n], size(n));
         (
             names,
             OnTop {
-                dots: self.dots_under(over.iter().chain(&pointed), &places, &seen, r),
+                dots: under.iter().map(dot).collect(),
+                filled: (filled.into_iter())
+                    .filter(|f| under.contains(&f.node))
+                    .collect(),
                 labels: over,
                 pointed,
                 rings,
@@ -1880,25 +2193,26 @@ impl Scene {
         )
     }
 
-    /// The dots that `labels` cover and must not dim.
-    fn dots_under<'a>(
+    /// The systems whose dots `labels` cover and must not dim.
+    fn nodes_under<'a>(
         &self,
         labels: impl Iterator<Item = &'a Label>,
         places: &[XY],
         seen: &[usize],
-        r: f32,
-    ) -> Vec<Dot> {
+        gap: f32,
+    ) -> Vec<usize> {
         let mut covered = Taken::default();
         (labels.flat_map(Label::areas)).for_each(|area| covered.add(area));
-        let dot = |&n: &usize| {
-            let (system, (x, y)) = (self.chart.nodes[n].system, places[n]);
-            let area = ((x - r, y - r), (x + r, y + r));
-            // Nor an empty ring.
-            let speaks = self.speaks(system) || self.own.contains_key(&system);
-            let dimmed = speaks && !covered.is_free(area);
-            dimmed.then(|| self.dot(system, places[n], r))
+        let inside = shows_inside(gap);
+        let dimmed = |&n: &usize| {
+            let system = self.chart.nodes[n].system;
+            // Nor an empty ring, or what's in the circle.
+            let speaks = self.speaks(system)
+                || self.own.contains_key(&system)
+                || (inside && self.painted.inside(system).is_some());
+            speaks && !covered.is_free(square(places[n], self.radius_of(system, gap)))
         };
-        seen.iter().filter_map(dot).collect()
+        seen.iter().copied().filter(dimmed).collect()
     }
 
     /// How much further the ships around a system go than its glow.
@@ -1908,6 +2222,13 @@ impl Scene {
             true => PAST_SHIPS,
             false => 0.0,
         }
+    }
+
+    /// How much further the rings around a system go than that of a
+    /// character: with the one it gets when it's pointed at, as its name
+    /// stays where it is then.
+    fn room_for_rings(&self, system: usize, gap: f32) -> f32 {
+        room_for_rings(self.radius_of(system, gap), self.own_radius(system, gap))
     }
 
     /// The sign of the wormhole in a system, with how old its report is.
@@ -1936,23 +2257,28 @@ impl Scene {
         }
     }
 
-    fn paint_rings(&self, places: &[XY], stubs: &[(XY, XY, usize)], r: f32, window: &mut Window) {
+    fn paint_rings(&self, places: &[XY], stubs: &[(XY, XY, usize)], gap: f32, window: &mut Window) {
         let t = &self.tokens;
-        let size = (r + RING).max(SMALLEST_RING);
+        let around = |r: f32| (r + RING).max(SMALLEST_RING);
+        let of = |system: usize| around(self.radius_of(system, gap));
         let mut done = HashSet::new();
         for &(_, system) in self.positions.iter() {
             if !done.insert(system) {
                 continue;
             }
-            let node = self.chart.node(system).map(|n| places[n]);
-            let stub = || stubs.iter().find(|s| s.2 == system).map(|s| s.1);
-            if let Some(at) = node.or_else(stub) {
-                ring(at, size, 2.0, color(t.primary), window);
+            let node = self.chart.node(system).map(|n| (places[n], of(system)));
+            let stub = || {
+                let stub = stubs.iter().find(|s| s.2 == system)?;
+                Some((stub.1, around(radius(gap))))
+            };
+            if let Some((at, around)) = node.or_else(stub) {
+                ring(at, around, 2.0, color(t.primary), window);
             }
         }
         if let Some(Hit::Node(node)) = self.pressed {
             if let Some(at) = places.get(node) {
-                disc(*at, size + RING, color(t.pressed).opacity(0.6), window);
+                let around = of(self.chart.nodes[node].system);
+                disc(*at, around + RING, color(t.pressed).opacity(0.6), window);
             }
         }
     }
@@ -1963,14 +2289,10 @@ impl Scene {
         if !self.own.contains_key(&system) || self.room_for_ships(system, gap) > 0.0 {
             return None;
         }
-        let r = radius(gap);
-        let mine = (r + RING).max(SMALLEST_RING);
+        let r = self.radius_of(system, gap);
         let there = self.positions.iter().any(|(_, s)| *s == system);
-        Some(match self.intel.get(&system) {
-            Some(intel) if !intel.only_friends => glow_radius(r) + OWN_ON_INTEL,
-            _ if there => mine + OWN_RING,
-            _ => mine,
-        })
+        let reported = self.intel.get(&system).is_some_and(|i| !i.only_friends);
+        Some(own_ring(r, reported, there))
     }
 
     /// Where they are: around each system, but one of those that share icons.
@@ -1983,7 +2305,7 @@ impl Scene {
             Some(OwnRing {
                 at: places[n],
                 r: self.own_radius(system, gap)?,
-                who: who.then(|| (radius(gap) + RING).max(SMALLEST_RING)),
+                who: who.then(|| (self.radius_of(system, gap) + RING).max(SMALLEST_RING)),
             })
         };
         let alone = seen.iter().filter(|n| !others.contains(n));
@@ -1996,7 +2318,7 @@ impl Scene {
         // Its popup, or being picked, marks it already.
         let system = self.chart.nodes[self.hovered?].system;
         let marked = self.hovered == self.picked || self.linked.iter().any(|l| l.system == system);
-        let size = (radius(gap) + RING).max(SMALLEST_RING);
+        let size = (self.radius_of(system, gap) + RING).max(SMALLEST_RING);
         let size = size.max(self.own_radius(system, gap).unwrap_or_default()) + RING;
         (!marked).then(|| (at, size, color(self.tokens.text_secondary)))
     }
@@ -2010,7 +2332,8 @@ impl Scene {
             let at = *places.get(node)?;
             let system = self.chart.nodes[node].system;
             let picked = Some(node) == self.picked;
-            let half = clearance(gap, self.room_for_ships(system, gap) > 0.0);
+            let r = self.radius_of(system, gap);
+            let half = clearance(r, gap, self.room_for_ships(system, gap) > 0.0);
             let link = link(system);
             let seen = link.map_or(1.0, |l| l.left);
             let (width, ink) = match picked {
@@ -2127,7 +2450,9 @@ impl Scene {
             if (new || all) && !picked {
                 let more = rest.iter().filter(|line| **line != what);
                 for line in more.take(INTEL_LINES) {
-                    say_all(vec![(line.clone().into(), t.text)], shaped);
+                    for line in intel::fit(line, INTEL_WIDTH, all) {
+                        say_all(vec![(line.into(), t.text)], shaped);
+                    }
                 }
             }
         }
@@ -2138,7 +2463,8 @@ impl Scene {
         }
         let mut together = 0;
         let mut ores: Vec<Ore> = Vec::new();
-        if gap >= NOTES || ((all || picked) && self.notes_afar) {
+        let afar = self.notes_afar && picked || (self.notes_afar || self.says_inside) && all;
+        if gap >= NOTES || afar {
             for note in (self.notes)(system, all && !picked) {
                 let ink = match note.stands_out {
                     true => t.text,
@@ -2185,7 +2511,7 @@ impl Scene {
         label.always = always || self.is_on_way(system);
         label.under =
             (self.rows.as_ref()).is_some_and(|rows| rows.is_narrow(gap / self.chart.spacing));
-        label.aside = self.room_for_ships(system, gap);
+        label.aside = self.room_for_ships(system, gap) + self.room_for_rings(system, gap);
         label.least = least;
         label.together = together;
         label
@@ -2207,6 +2533,7 @@ impl Scene {
         let t = &self.tokens;
         let pilots = own::there(&self.positions);
         let r = radius(gap);
+        let size = |node: usize| self.radius_of(self.chart.nodes[node].system, gap);
         let mut labels: Vec<(XY, Label)> = Vec::new();
         // Placed as if nothing was pointed at, so that names stay put under
         // the pointer. Then the one pointed at says all there is to say.
@@ -2301,7 +2628,7 @@ impl Scene {
             for &n in seen {
                 let system = self.chart.nodes[n].system;
                 let ringed = pilots.contains_key(&system) || self.intel.contains_key(&system);
-                let around = if ringed { r + RING } else { r };
+                let around = if ringed { size(n) + RING } else { size(n) };
                 let around = around.max(self.own_radius(system, gap).unwrap_or_default());
                 taken.add(square(places[n], around + self.room_for_ships(system, gap)));
             }
@@ -2315,18 +2642,17 @@ impl Scene {
         let mut dots = Taken::default();
         for &n in seen.iter().filter(|_| gap < NAMES && regions.is_empty()) {
             match self.speaks(self.chart.nodes[n].system) {
-                true => taken.add(square(places[n], r)),
-                false => dots.add(square(places[n], r + DOT_AIR)),
+                true => taken.add(square(places[n], size(n))),
+                false => dots.add(square(places[n], size(n) + DOT_AIR)),
             }
         }
         for &(_, end, _) in stubs.iter().filter(|_| gap < NAMES) {
             dots.add(square(end, r + DOT_AIR));
         }
         // The rings have to be seen from there.
-        let around = glow_radius(r) + INTEL_GAP;
         let ring = |&n: &usize| {
             let intel = self.intel.get(&self.chart.nodes[n].system)?;
-            (!intel.only_friends).then_some((places[n], around))
+            (!intel.only_friends).then(|| (places[n], glow_radius(size(n)) + INTEL_GAP))
         };
         let glows: Vec<Ring> = seen.iter().filter_map(ring).collect();
         for &(at, around) in glows.iter().filter(|_| gap < NAMES) {
@@ -2343,12 +2669,13 @@ impl Scene {
         let mut ringed = HashSet::new();
         for &n in seen {
             let ((x, y), system) = (places[n], self.chart.nodes[n].system);
-            eye_dots.add(((x - r, y - r), (x + r, y + r)));
+            eye_dots.add(square((x, y), size(n)));
             if pilots.contains_key(&system) || self.intel.contains_key(&system) {
                 ringed.insert((x.to_bits(), y.to_bits()));
             }
         }
         labels.retain_mut(|(at, label)| {
+            let r = (label.system).map_or(r, |system| self.radius_of(system, gap));
             let mut placed = !label.lone && label.place(*at, r, &mut taken, &dots, &beside);
             let marked = label.lone || label.eye.is_some() || label.wormhole.is_some();
             if !placed && marked && label.region.is_none() {
@@ -2399,6 +2726,14 @@ impl Scene {
                 }
             }
         }
+        // Who holds them comes last: it's only the logo in words.
+        for (_, label) in labels.iter_mut().filter(|_| gap >= HOLDERS) {
+            let holder = label.system.and_then(|system| (self.holder)(system));
+            if let Some(holder) = holder {
+                let (said, ink) = (mining::cut(&holder, HOLDER).into(), t.text_secondary);
+                label.add_line(shaped.shape(said, text::DETAIL, ink, window), &mut taken);
+            }
+        }
         // The longer one in its place has them as it had.
         let behind = labels.iter().find(|(_, label)| label.behind);
         let behind = behind.and_then(|(_, label)| label.sites.as_ref());
@@ -2416,9 +2751,9 @@ impl Scene {
             let reported = self.intel.contains_key(&system);
             if reported || self.speaks(system) {
                 let around = if reported {
-                    glow_radius(r) + INTEL_GAP
+                    glow_radius(size(n)) + INTEL_GAP
                 } else {
-                    r
+                    size(n)
                 };
                 let ((x, y), r) = (places[n], around);
                 rings.add(((x - r, y - r), (x + r, y + r)));
@@ -2432,7 +2767,10 @@ impl Scene {
         let around = |n: usize| {
             let own = heads.contains(&n);
             let own = own.then(|| self.own_radius(self.chart.nodes[n].system, gap));
-            square(places[n], own.flatten().unwrap_or(r.max(MARKED)) + 1.0)
+            square(
+                places[n],
+                own.flatten().unwrap_or(size(n).max(MARKED)) + 1.0,
+            )
         };
         let mut marked = Taken::default();
         for &n in &first {
@@ -2466,7 +2804,13 @@ impl Scene {
                     dots: (gap >= APART).then_some(&eye_dots),
                     gates: lines,
                 };
-                let plate = self.plate(group.clone(), (r, gap), &way, shaped, window);
+                let plate = self.plate(
+                    group.clone(),
+                    (size(group.nodes[0]), gap),
+                    &way,
+                    shaped,
+                    window,
+                );
                 taken.add(plate.area);
                 plates.push(plate);
             }
@@ -2480,7 +2824,7 @@ impl Scene {
                     its.add(plate.area);
                 }
             }
-            label.put(places[n], r, short, map, &[&all, &its, &beside]);
+            label.put(places[n], size(n), short, map, &[&all, &its, &beside]);
             // The card has what the others say here.
             if let Some((named, y)) = behind.filter(|_| Some(n) == self.picked) {
                 let system = self.chart.nodes[n].system;
@@ -2861,6 +3205,80 @@ mod tests {
     }
 
     #[test]
+    fn a_name_clears_every_ring_of_its_system() {
+        let combinations = [(false, false), (false, true), (true, false), (true, true)];
+        for r in [RADII.1, ROOMY, ROOMIER, LARGEST] {
+            // Without anything of the player's, and pointed at.
+            let none = (None, glow_radius(r).max(r + RING + RING));
+            let own = combinations.map(|(reported, there)| {
+                let own = own_ring(r, reported, there);
+                // Its edge, and the ring it gets when it's pointed at.
+                (Some(own), (own + 1.0).max(own + RING))
+            });
+            for (own, outermost) in own.into_iter().chain([none]) {
+                let mut label = Label::new((0.0, 0.0), vec![vec![]], true);
+                label.size = (70.0, line_height());
+                label.aside = room_for_rings(r, own);
+                for (x, y) in label.spots((0.0, 0.0), r) {
+                    let (w, h) = label.size;
+                    // The letters have some air over and under them.
+                    let (top, bottom) = (y + 4.0, y + h - 4.0);
+                    let (near_x, near_y) = (0f32.clamp(x, x + w), 0f32.clamp(top, bottom));
+                    assert!(near_x.hypot(near_y) > outermost, "{r} {own:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_lot_of_intel_stays_beside_its_system() {
+        let ships = "Loki, Sabre, Drake, Tengu, Ishtar, Heron, Stiletto, Hulk, Orca, Skiff";
+        let at = (600.0, 300.0);
+        let spot = |line: &str, r: f32, gap: f32| {
+            // Systems at both sides, as far away as they are at that zoom.
+            let mut taken = Taken::default();
+            taken.add(square((at.0 + gap, 300.0), r));
+            taken.add(square((at.0 - gap, 300.0), r));
+            let mut label = Label::new(at, vec![vec![]; 4], true);
+            label.size = (line.chars().count() as f32 * 6.0, 4.0 * line_height());
+            label.aside = PAST_SHIPS;
+            let none = Taken::default();
+            label.place(at, r, &mut taken, &none, &none);
+            label.spot
+        };
+        for (r, gap) in [(RADII.1, 300.0), (ROOMIER, 300.0), (LARGEST, MAX_GAP)] {
+            // All of them went under it, half of them left of it.
+            assert_eq!(spot(ships, r, gap), 4);
+            let cut = &intel::fit(ships, INTEL_WIDTH, false)[0];
+            assert_eq!(spot(cut, r, gap), 0);
+        }
+    }
+
+    #[test]
+    fn who_holds_a_system_is_under_its_name_where_there_is_room() {
+        let line = line_height();
+        let name = |spot| {
+            let mut label = Label::new((100.0, 100.0), vec![vec![]], false);
+            (label.size, label.spot) = ((50.0, line), spot);
+            label
+        };
+        let held = ShapedLine::default;
+        let mut taken = Taken::default();
+        taken.add(name(0).area());
+        let mut label = name(0);
+        assert!(label.add_line(held(), &mut taken));
+        assert_eq!((label.at, label.lines.len()), ((100.0, 100.0), 2));
+        // What it took, no other gets; nor is there any over a system.
+        assert!(!name(0).add_line(held(), &mut taken));
+        assert!(!name(OVER).add_line(held(), &mut Taken::default()));
+        // Left of its system, it ends by it.
+        let mut left = name(2);
+        left.add_line(held(), &mut Taken::default());
+        assert_eq!(left.indent(&[]), left.size.0);
+        assert_eq!(name(0).indent(&[]), 0.0);
+    }
+
+    #[test]
     fn sites_never_cost_a_name_its_place() {
         let ore = || {
             let pixel = image::Frame::new(image::RgbaImage::new(1, 1));
@@ -3022,5 +3440,57 @@ mod tests {
         assert_eq!(radius(5.0), RADII.0);
         assert_eq!(radius(1000.0), RADII.1);
         assert!(radius(30.0) > radius(20.0));
+        // More with something in them, and never in a leap.
+        assert_eq!(radius_filled(GROWS), radius(GROWS));
+        assert_eq!([radius_filled(90.0), radius_filled(GROWS_ON)], [ROOMIER; 2]);
+        assert_eq!(
+            [radius_filled(MAX_GAP), radius_filled(1000.0)],
+            [LARGEST; 2]
+        );
+        let mut gap = GROWS_ON;
+        while gap < MAX_GAP {
+            // Never more than a quarter of the way to the next one.
+            assert!(radius_filled(gap) * 2.0 <= gap / 4.0 + 0.01, "{gap}");
+            // And a step of the wheel is never a leap.
+            let more = radius_filled(gap * 1.34) - radius_filled(gap);
+            assert!((0.0..8.0).contains(&more), "{gap}: {more}");
+            gap += 1.0;
+        }
+        // Logos are never drawn larger than they are, nor much smaller.
+        for gap in 75..=400 {
+            let side = (radius_filled(gap as f32) - LOGO_RING) * 2.0;
+            let logo = LOGOS[logo(gap as f32)];
+            assert!(side <= logo && logo <= side * 1.6, "{gap}: {side}, {logo}");
+        }
+        assert!(!shows_inside(GROWS) && shows_inside(NOTES));
+    }
+
+    #[test]
+    fn a_number_is_read_on_every_colour() {
+        for fill in colors::filled() {
+            let fill = Rgb(fill);
+            assert!(number_ink(fill).contrast(fill) >= 4.5, "{fill:?}");
+        }
+    }
+
+    #[test]
+    fn a_big_system_is_picked_to_its_edge() {
+        let data = crate::eve_data::universe();
+        let id = data.regions.iter().find(|r| r.name == "Catch").unwrap().id;
+        let chart = Chart::new(data, Kind::Region(id));
+        let mut lens = Lens {
+            size: (1200.0, 800.0),
+            ..Default::default()
+        };
+        let system = data.find("HED-GP").unwrap();
+        let node = chart.node(system).unwrap();
+        let (x, y) = (lens.camera(&chart)).to_screen(chart.nodes[node].at, 1200.0, 800.0);
+        let at = pt((x - 17.0, y));
+        assert_eq!(lens.hit(at, &chart), None);
+        lens.names.grown = [(system, LARGEST)].into();
+        assert_eq!(lens.hit(at, &chart), Some(Hit::Node(node)));
+        // A small one isn't pressed from farther than before.
+        lens.names.grown = [(system + 1, LARGEST)].into();
+        assert_eq!(lens.hit(at, &chart), None);
     }
 }

@@ -358,6 +358,52 @@ last is ours, for what's busier than anything in the pictures:
 
 A system without any is grey: `#8a8a87` in the client, quieter in ours.
 
+**What's in the circle.** The client has the number, or the holder's logo, in
+a disc of about 36 px from afar, and twice that at its closest zoom. Ours grow
+with the zoom too, and from afar the map reads as colours alone:
+
+| Space between two systems | Radius of a system with something in it |
+|---|---|
+| up to 60 px | as any other: a tenth of it, 1.5 to 6 px |
+| 60 to 90 px | 6 to 18 px, evenly |
+| 90 to 144 px | 18 px: until that's a quarter of the way, in width |
+| 144 to 400 px, the closest | 18 to 38 px, evenly |
+
+- **From 75 px apart**, 24 px across, the circle has it. That's where the
+  words under the names come out, so the number takes their place.
+- **A number** is at 12 px, and from 32, 44, 56 and 68 px across at 14, 20, 24
+  and 30 px, the type scale's. It's in black or white, whichever has the better
+  contrast: 4.5 to 1 at least, which a test checks.
+  Over 999 it's the longest of "1284", "1.3k" and "1k" that fits, and "13k"
+  from 10,000 on. Jumps, kills, hostiles and the sites of Mining have one. The
+  sites are those the circle's colour tells of: three available, or two mined
+  out. The hostiles are those reported, though a gate camp or a spike has the
+  colour of more: a spike that nobody counted has the colour and no number.
+- **A logo**, for Sovereignty, is round and leaves a 2 px ring in the holder's
+  colour, on `map-background`. Until it's there the circle is a full disc. It's
+  made in three sizes, 32, 48 and 72 px, so that it's sharp and never shrunk
+  by much; while one is on its way, another is there instead.
+  With Pictures off, or for a holder without a logo, it stays one, and the
+  name is under the system's as before.
+- **The holder's name as well, from 200 px apart**: in `text-secondary` under the
+  system's name and its intel, of 24 characters at most, then `…`. That's how
+  many end before the next system's rings at 200 px. It comes last: where
+  something is in the way it stays out, and no name moves for it.
+- **A system without any stays small**, 12 px at most, which makes the others
+  stand out.
+  Security Status and Jump Range have nothing in the circle, and no big ones.
+- **Pointed at**, from afar too, a system says in `text` what it is: "75 ships
+  destroyed in the last hour", "Sovereignty: Sample Coalition". On the card
+  the row of what's counted is on `selected`, "75 in the last hour", and the
+  one of jumps, whose name says when, has the number alone.
+- Intel's ring, the characters' and the one of what's pointed at go around the
+  circle, whatever its size, and gates end before it. Names start past the
+  outermost, and past the one the system gets when it's pointed at.
+- **Words left of their system** end by it, each line of them.
+- **Who and what was reported** has 40 characters a line: "Loki, Sabre, Drake,
+  Tengu, Ishtar +5". Wider ones had room only far from their system. Pointed
+  at, it has all the ships, over more lines; of the pilots, three are named.
+
 **Gates** have the colour of their systems. If those differ, they blend
 from one to the other along the gate, evenly in sRGB. A system without a
 value is grey at its end too.
@@ -435,8 +481,8 @@ Dopamisk knows:
 The two blues are far apart in brightness, so they read without telling hues
 apart. So nothing may dim a dot: names keep off them, and where they can't,
 the dot is over the name's plate. From so far that a ring has no room, under
-2 px in radius, a hollow dot is grey: dimmer, it would say "mined out". The
-client writes how many there are in the dot: ours are too small for it.
+2 px in radius, a hollow dot is grey: dimmer, it would say "mined out". Up close
+the number of sites is in it, in the ring's colour if it's hollow.
 
 By the name is what one would go there for. A site that's available, if its
 name says what's mined there, is **an icon**, with the site's name after it if

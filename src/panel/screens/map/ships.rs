@@ -48,7 +48,7 @@ impl Ships {
         if !map.settings.ships_around || !chart::has_ships(gap) || map.is_away() {
             return;
         }
-        let edge = chart::clearance(gap, true);
+        let edge = chart::clearance(chart::LARGEST, gap, true);
         let seen = |&(x, y): &XY| x > -edge && y > -edge && x < w + edge && y < h + edge;
         let there: Vec<(usize, XY, &[Ship])> = (map.intel.iter())
             .filter(|(_, intel)| !intel.ships.is_empty())
@@ -67,10 +67,10 @@ impl Ships {
         };
         self.orbits.step(&turning, Instant::now());
         let t = tokens(window, cx);
-        let far = chart::to_ships(gap);
         let scale = window.scale_factor();
         window.paint_layer(|window| {
             for (system, (x, y), ships) in there {
+                let far = chart::to_ships(map.radius_of(system, gap));
                 for ((dx, dy), ship) in self.orbits.places(system, ships.len()).zip(ships) {
                     let at = bounds.origin + point(px(x + far * dx), px(y + far * dy));
                     // What's behind would make it hard to tell.

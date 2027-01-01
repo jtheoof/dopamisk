@@ -543,7 +543,6 @@ impl Scene {
         bounds: &Bounds<Pixels>,
         window: &mut Window,
     ) {
-        let r = radius(gap);
         window.paint_layer(|window| {
             for (node, at) in places.iter().enumerate() {
                 let Some(at) = at.filter(|at| bounds.contains(&pt(*at))) else {
@@ -552,7 +551,8 @@ impl Scene {
                 let inside = over.into.is_none() || over.regions.of[node] == over.into;
                 let seen = fade.systems * if inside { 1.0 } else { fade.others };
                 if seen > 0.0 {
-                    let mut dot = self.dot(over.chart.nodes[node].system, at, r);
+                    let system = over.chart.nodes[node].system;
+                    let mut dot = self.dot(system, at, self.radius_of(system, gap));
                     dot.fade(seen);
                     dot.paint(window);
                 }

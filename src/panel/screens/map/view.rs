@@ -18,16 +18,16 @@ mod regions;
 mod rows;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    deferred, div, prelude::*, px, AnyElement, Context, CursorStyle, Div, Entity, FocusHandle,
-    Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, RenderImage, Role, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, Task, WeakEntity, Window,
+    deferred, div, point, prelude::*, px, AnyElement, Bounds, Context, CursorStyle, Div, Entity,
+    FocusHandle, Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent, ScrollHandle, SharedString,
+    Stateful, StyleRefinement, Task, WeakEntity, Window,
 };
 
 use super::canvas::{self, Hit, Linked, OnTop, Scene, Shaped, Shown, REACH};
@@ -44,7 +44,7 @@ use crate::intel::positions::now;
 use crate::intel::source::Source;
 use crate::intel::wormholes::Wormhole;
 use crate::map::chart::{Camera, Chart, Kind};
-use crate::map::colors::{self, age_color, notes, Inputs, Mode};
+use crate::map::colors::{self, age_color, notes, Inputs, Inside, Mode};
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
 use crate::map::mining::{self, Icons};
@@ -54,6 +54,7 @@ use crate::map::popup::{
 use crate::map::regions::Way;
 use crate::map::search::{self, Found};
 use crate::map::ships::{self, Class};
+use crate::map::status::Holder;
 use crate::map::watch::Eye;
 use crate::mining::full::ores;
 use crate::mining::settings::Filter;
@@ -74,7 +75,7 @@ use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel::waypoints;
 use crate::panel_bridge::{self, UiRequest};
-use crate::pilots::pictures::Picture;
+use crate::pilots::pictures::{self, Look, Picture};
 use crate::structures::{self, kinds};
 use card::Card;
 use feed::FeedButton;
@@ -309,6 +310,10 @@ pub struct MapView {
     /// Pictures of what's mined at the sites, by its type, as big as by a
     /// system's name.
     ores: HashMap<u32, Arc<RenderImage>>,
+    /// The logos of who holds the systems in sight.
+    logos: HashMap<Holder, Arc<RenderImage>>,
+    /// Who has one or may get one: their systems don't need their name.
+    with_logo: HashSet<Holder>,
     /// What the pointer is on by a system's name, and where in the window.
     own: Option<(usize, Shown, Area)>,
     /// What a right click on a system opens, and the system it's of.
@@ -446,6 +451,8 @@ impl MapView {
             drag: None,
             faces: HashMap::new(),
             ores: HashMap::new(),
+            logos: HashMap::new(),
+            with_logo: HashSet::new(),
             own: None,
             menu_of: None,
             kinds: kinds.clone(),
@@ -1881,7 +1888,7 @@ impl MapView {
         };
         let keep: Vec<(usize, Area)> = (fresh.map(|(s, _)| s))
             .chain(mine.positions.iter().map(|(_, s)| s))
-            .filter_map(|&s| around(s, REACH))
+            .filter_map(|&s| around(s, REACH.max(map.radius_of(s, gap))))
             .collect();
         // Nor what marks the others that have a popup, and the one picked.
         let has_ships = |system: usize| {
@@ -1890,7 +1897,12 @@ impl MapView {
         };
         let marked = systems.iter().copied().chain(self.card.map(|c| c.system));
         let marks: Vec<(usize, Area)> = marked
-            .filter_map(|s| around(s, canvas::clearance(gap, has_ships(s))))
+            .filter_map(|s| {
+                around(
+                    s,
+                    canvas::clearance(map.radius_of(s, gap), gap, has_ships(s)),
+                )
+            })
             .collect();
         let pilots = map.shared.pilots.read(cx);
         let who = map.shared.standings.read(cx).known();
@@ -1908,7 +1920,7 @@ impl MapView {
                 popup.hint(&flown);
                 Rc::new(popup)
             });
-            let aside = canvas::aside(gap, has_ships(system));
+            let aside = canvas::aside(map.radius_of(system, gap), gap, has_ships(system));
             let watched = map.eyes.contains_key(&system);
             let (wide, high) = (
                 popup::width(&popup, watched),
@@ -2151,6 +2163,98 @@ impl MapView {
         }
     }
 
+    /// The logos of who holds the systems in sight, once there's room for
+    /// them in the circles and if pictures are wanted.
+    fn look_up_holders(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let map = self.state.read(cx);
+        let shared = map.shared.clone();
+        (self.logos, self.with_logo) = Default::default();
+        let lens = map.lens.borrow();
+        let (w, h) = lens.size;
+        let camera = lens.camera(&map.chart);
+        drop(lens);
+        let gap = camera.gap(&map.chart);
+        let room = canvas::shows_inside(gap);
+        if map.mode != Mode::Sovereignty || !map.settings.pictures || !room {
+            shared.pilots.update(cx, |p, _| p.close(Viewer::MapHolders));
+            return;
+        }
+        let near = canvas::reach(
+            Bounds::from_corners(Point::default(), point(px(w), px(h))),
+            gap,
+        );
+        let held = map.chart.nodes.iter().filter(|node| {
+            let (x, y) = camera.to_screen(node.at, w, h);
+            near.contains(&point(px(x), px(y)))
+        });
+        let holders = held.filter_map(|node| match map.painted.inside(node.system)? {
+            Inside::Holder(holder) => Some(holder),
+            Inside::Count(_) => None,
+        });
+        // In one order, or they'd be asked for again.
+        let holders: BTreeSet<Holder> = holders.collect();
+        let scale = window.scale_factor();
+        let logo = |holder, size: usize| {
+            let side = (canvas::LOGOS[size] * scale).round() as u32;
+            let (look, id) = match holder {
+                Holder::Alliance(id) => (Look::Alliance, id),
+                // Factions have theirs among the corporations'.
+                Holder::Faction(id) => (Look::Corporation, id),
+            };
+            let picture = match look {
+                _ if side > pictures::SIDE => Picture::Large(look, id),
+                Look::Alliance => Picture::Alliance(id),
+                _ => Picture::Corporation(id),
+            };
+            (picture, side)
+        };
+        let size = canvas::logo(gap);
+        // Until it's there in this size, it's shown in another: the nearest.
+        let mut others: Vec<usize> = (0..canvas::LOGOS.len()).filter(|&s| s != size).collect();
+        others.sort_by_key(|s| s.abs_diff(size));
+        let pilots = shared.pilots.read(cx);
+        let mut pictures = Vec::new();
+        for holder in holders {
+            let (picture, side) = logo(holder, size);
+            pictures.push((picture, side));
+            let drawn = pilots.drawn(picture, side);
+            // The large one can't be had: the small one beats none.
+            if matches!((drawn, picture), (Drawn::Nothing, Picture::Large(..))) {
+                pictures.push(logo(holder, 0));
+            }
+            let sizes = std::iter::once(&size).chain(&others);
+            let mut has_none = false;
+            let there = sizes.into_iter().find_map(|&size| {
+                let (picture, side) = logo(holder, size);
+                match pilots.drawn(picture, side) {
+                    Drawn::There(logo) => Some(logo),
+                    Drawn::Nothing => {
+                        has_none = true;
+                        None
+                    }
+                    Drawn::Waiting => None,
+                }
+            });
+            // Without one in any size, it has its name, also while another
+            // size is asked for.
+            if there.is_some() || !has_none {
+                self.with_logo.insert(holder);
+            }
+            if let Some(logo) = there {
+                self.logos.insert(holder, logo);
+            }
+        }
+        if let Some(missing) = pilots.missing_pictures(Viewer::MapHolders, pictures) {
+            let pilots = shared.pilots.clone();
+            cx.defer(move |cx| {
+                pilots.update(cx, |p, cx| {
+                    p.open(Viewer::MapHolders, cx);
+                    p.want(Viewer::MapHolders, missing, cx);
+                })
+            });
+        }
+    }
+
     /// What the plate with a line to `system` tells of: whose, and where; of
     /// several systems a line each.
     fn plate_says(&self, system: usize, cx: &gpui::App) -> String {
@@ -2286,7 +2390,21 @@ impl MapView {
         let numbers: Vec<Area> = list.into_iter().chain(self.legend_shown()).collect();
         let numbers = rows::numbers(map, &numbers);
         let now = now();
+        let with_logo = self.with_logo.clone();
+        let held = (mode == Mode::Sovereignty).then(|| status.clone());
+        let logos = with_logo.clone();
+        let holder = move |system: usize| {
+            let status = held.as_ref()?;
+            let holder = status.holders.as_ref()?.get(&system)?;
+            let name = || status.names.get(holder).cloned();
+            logos.contains(holder).then(name).flatten()
+        };
         let notes = move |system: usize, all: bool| {
+            let holder = status.holders.as_ref().and_then(|h| h.get(&system));
+            // Its logo says it.
+            if mode == Mode::Sovereignty && !all && holder.is_some_and(|h| with_logo.contains(h)) {
+                return Vec::new();
+            }
             let inputs = Inputs {
                 data,
                 status: &status,
@@ -2304,6 +2422,9 @@ impl MapView {
             painted: map.painted.clone(),
             notes: Box::new(notes),
             notes_afar: mode == Mode::Mining,
+            says_inside: mode.says_inside(),
+            holder: Box::new(holder),
+            logos: self.logos.clone(),
             intel: map.intel.clone(),
             news: map.news.clone(),
             eyes: map.eyes.clone(),
@@ -2364,6 +2485,7 @@ impl MapView {
         self.details = self.details(window, cx);
         self.look_up_faces(window, cx);
         self.look_up_ores(window, cx);
+        self.look_up_holders(window, cx);
         self.card = self.put_card(cx);
         if self.card.is_none() {
             self.over_card = false;

@@ -386,7 +386,7 @@ const STUB_MARGIN: (f32, f32) = (170.0, 100.0);
 /// Neighbours are at most so far apart, in pixels: when fitting a small
 /// chart, and when zooming in.
 const FIT_GAP: f32 = 130.0;
-const MAX_GAP: f32 = 400.0;
+pub const MAX_GAP: f32 = 400.0;
 
 impl Camera {
     /// The whole chart in a `w` × `h` pixel view.
