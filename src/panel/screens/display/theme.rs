@@ -84,7 +84,7 @@ impl ThemePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (who, pick) = Choices::new(window, cx, |this: &mut Self, name, window, cx| {
+        let (who, pick) = Choices::searched(window, cx, |this: &mut Self, name, window, cx| {
             this.finish(window, cx);
             this.change(cx, |theme| {
                 theme.follow = name;

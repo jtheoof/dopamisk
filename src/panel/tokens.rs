@@ -522,7 +522,12 @@ impl Tokens {
     /// The letters a search found, on any row of a list: `primary` with as
     /// little of `text` as it takes to read them.
     pub fn found(&self) -> Rgb {
-        let rows = [self.surface_menu, self.hover, self.selected_item];
+        let rows = [
+            self.surface_menu,
+            self.hover,
+            self.selected,
+            self.selected_item,
+        ];
         let found = |step: u8| self.primary.mix(self.text, f32::from(step) * 0.15);
         let reads = |ink: &Rgb| rows.iter().all(|row| ink.contrast(*row) >= 4.5);
         (1..=6).map(found).find(reads).unwrap_or(self.text)
@@ -725,6 +730,7 @@ mod tests {
             ("surface_popup", t.surface_popup),
             ("surface_menu", t.surface_menu),
             ("hover", t.hover),
+            ("selected", t.selected),
             ("selected_item", t.selected_item),
         ];
         need(("found", t.found()), &rows);

@@ -347,10 +347,11 @@ impl MapView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (mode, pick_mode) = Choices::searched(window, cx, |view: &mut Self, mode, _, cx| {
-            view.state.update(cx, |map, cx| map.set_mode(mode, cx))
-        });
-        let (ship, pick_ship) = Choices::new(window, cx, |view: &mut Self, ship, _, cx| {
+        let (mode, pick_mode) =
+            Choices::always_searched(window, cx, |view: &mut Self, mode, _, cx| {
+                view.state.update(cx, |map, cx| map.set_mode(mode, cx))
+            });
+        let (ship, pick_ship) = Choices::searched(window, cx, |view: &mut Self, ship, _, cx| {
             view.state.update(cx, |map, cx| map.set_ship(ship, cx))
         });
         let (filter, pick_filter) = Choices::new(window, cx, |view: &mut Self, filter, _, cx| {
@@ -366,7 +367,7 @@ impl MapView {
             (view.state).update(cx, |map, cx| map.set_popup_secs(secs, cx))
         });
         let (following_whom, pick_whom) =
-            Choices::new(window, cx, |view: &mut Self, whom, _, cx| {
+            Choices::searched(window, cx, |view: &mut Self, whom, _, cx| {
                 (view.state).update(cx, |map, cx| map.set_following(whom, cx))
             });
         let (from, type_from) = SystemField::new(window, cx, |v| &mut v.from, Map::set_from);

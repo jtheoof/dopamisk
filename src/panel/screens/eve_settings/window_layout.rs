@@ -7,17 +7,22 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    deferred, point, px, size as sized, Bounds, CursorStyle, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
+    deferred, point, px, size as sized, Bounds, CursorStyle, FocusHandle, Focusable as _,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollHandle,
 };
+
+use gpui_component::live_region::LiveRegion;
 
 use super::layout_draft::{self, Draft};
 use super::*;
 use crate::eve_settings::edit;
 use crate::eve_settings::windows::{self, drag, Grip, Layout, Lines, Place, Rect, Win};
 use crate::panel::kit::{
-    set_text, Checkbox, InputEvent, InputState, Radios, StepAction, TextInput, Truncated,
+    search, set_text, Checkbox, InputEvent, InputState, Radios, StepAction, TextInput, Truncated,
 };
+
+/// In the list of all windows.
+const NOTHING: &str = "Nothing matches.";
 
 /// How near a line a dragged window snaps to it, on the small screen.
 const SNAP: f32 = 6.0;
@@ -52,6 +57,9 @@ pub struct WindowLayout {
     typing: Option<(PathBuf, String)>,
     search: Entity<InputState>,
     list_open: bool,
+    /// The window that Enter picks in that list.
+    lit: Option<String>,
+    list_scroll: ScrollHandle,
     others_open: bool,
     /// The button of either that the pointer is on: a press there isn't one
     /// beside what's open.
@@ -78,10 +86,14 @@ impl Page for WindowLayout {
         let search = cx.new(|cx| InputState::new(window, cx));
         let mut subs = vec![
             cx.observe(files, |this, _, cx| this.read(cx)),
-            cx.subscribe(&search, |_, _, ev, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
+            cx.subscribe_in(&search, window, |this, _, ev, window, cx| match ev {
+                InputEvent::Change => this.light_found(cx),
+                InputEvent::PressEnter { .. } => {
+                    if let Some(id) = this.lit.clone() {
+                        this.pick_listed(&id, window, cx);
+                    }
                 }
+                _ => {}
             }),
         ];
         for (i, field) in fields.iter().enumerate() {
@@ -120,6 +132,8 @@ impl Page for WindowLayout {
             typing: None,
             search,
             list_open: false,
+            lit: None,
+            list_scroll: ScrollHandle::new(),
             others_open: false,
             on_button: None,
             saving: None,
@@ -750,25 +764,94 @@ impl WindowLayout {
             .border_color(color(t.border_popup))
     }
 
+    /// The windows with what's typed in their name or a tab's, in the list's
+    /// groups.
+    fn listed(&self, cx: &App) -> Vec<(&'static str, Vec<&Win>)> {
+        let typed = self.search.read(cx).value();
+        let found = |w: &&Win| {
+            let tabs = w.tabs.iter().map(|(_, name)| name.as_str());
+            let says: Vec<&str> = tabs.chain([w.name.as_str()]).collect();
+            search::finds(&says, &typed)
+        };
+        let all = self.layout().into_iter().flat_map(|l| &l.windows);
+        let all: Vec<&Win> = all.filter(found).collect();
+        let group = |title: &'static str, its: fn(&Win) -> bool| {
+            let its: Vec<&Win> = all.iter().copied().filter(|w| its(w)).collect();
+            (title, its)
+        };
+        let groups = [
+            group("Open", |w| w.open && !w.unknown),
+            group("Closed", |w| !w.open && !w.unknown),
+            group("Others", |w| w.unknown),
+        ];
+        let groups = groups.into_iter().filter(|(_, its)| !its.is_empty());
+        groups.collect()
+    }
+
+    /// The first one that was found, or with nothing typed the one picked.
+    fn light_found(&mut self, cx: &mut Context<Self>) {
+        let typed = search::asks(&self.search.read(cx).value());
+        self.lit = match typed {
+            true => (self.listed(cx).first()).map(|(_, its)| its[0].id.clone()),
+            false => self.selected.clone(),
+        };
+        match typed {
+            true => self.list_scroll.set_offset(Point::default()),
+            false => self.show_lit(cx),
+        }
+        cx.notify();
+    }
+
+    fn step_lit(&mut self, down: bool, cx: &mut Context<Self>) {
+        let groups = self.listed(cx);
+        let ids: Vec<&String> = groups.iter().flat_map(|g| &g.1).map(|w| &w.id).collect();
+        let at = ids.iter().position(|id| Some(*id) == self.lit.as_ref());
+        let count = ids.len();
+        let to = match (at, down) {
+            _ if count == 0 => return,
+            (None, true) => 0,
+            (None, false) => count - 1,
+            (Some(at), true) => (at + 1) % count,
+            (Some(at), false) => (at + count - 1) % count,
+        };
+        self.lit = Some(ids[to].clone());
+        self.show_lit(cx);
+        cx.notify();
+    }
+
+    fn show_lit(&self, cx: &App) {
+        let mut row = 0;
+        for (_, its) in self.listed(cx) {
+            let at = its.iter().position(|w| Some(&w.id) == self.lit.as_ref());
+            if let Some(at) = at {
+                // With its title over the first.
+                let row = if at == 0 { row } else { row + 1 + at };
+                return self.list_scroll.scroll_to_item(row);
+            }
+            row += its.len() + 1;
+        }
+    }
+
+    fn pick_listed(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.layout().and_then(|l| l.get(id)).map(|w| w.place);
+        match place {
+            None => return,
+            Some(Place::Anywhere) => {}
+            Some(Place::Space) => self.docked = false,
+            Some(Place::Docked) => self.docked = true,
+        }
+        self.selected = Some(id.to_string());
+        self.list_open = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     /// All the windows, to pick one that's closed or under others.
     fn list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
-        let typed = self.search.read(cx).value().trim().to_lowercase();
-        let found = |w: &&Win| {
-            let tabs = w
-                .tabs
-                .iter()
-                .any(|(_, n)| n.to_lowercase().contains(&typed));
-            tabs || w.name.to_lowercase().contains(&typed)
-        };
-        let all = self
-            .layout()
-            .into_iter()
-            .flat_map(|l| &l.windows)
-            .filter(found);
-        let all: Vec<&Win> = all.collect();
-        let group = |title: &'static str, its: fn(&Win) -> bool| {
-            let rows: Vec<_> = (all.iter().filter(|w| its(w)))
+        let typed = self.search.read(cx).value();
+        let group = |(title, its): (&'static str, Vec<&Win>)| {
+            let rows: Vec<_> = (its.into_iter())
                 .map(|w| {
                     let note = match w.place {
                         _ if w.tabs.len() > 1 => format!("{} tabs", w.tabs.len()),
@@ -781,31 +864,23 @@ impl WindowLayout {
                         .items_center()
                         .gap(size::S8)
                         .h(size::TABLE_ROW)
+                        // A button's lines are too low for an underline.
+                        .line_height(size::TABLE_ROW)
                         .px(size::S8)
                         .text_size(text::DETAIL)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Truncated::new(format!("name-{}", w.id), w.name.clone())),
-                        )
+                        .child(div().flex_1().min_w_0().child(
+                            Truncated::new(format!("name-{}", w.id), w.name.clone()).marked(&typed),
+                        ))
                         .child(div().text_color(color(t.text_secondary)).child(note));
-                    let (view, id, place) = (cx.entity(), w.id.clone(), w.place);
+                    let (view, id) = (cx.entity(), w.id.clone());
                     let picked = self.selected.as_ref() == Some(&w.id);
                     let row = ElementId::from(SharedString::from(format!("window-{}", w.id)));
-                    Pick::new(row, w.name.clone(), picked, line).on_pick(move |window, cx| {
-                        view.update(cx, |this, cx| {
-                            this.selected = Some(id.clone());
-                            match place {
-                                Place::Anywhere => {}
-                                Place::Space => this.docked = false,
-                                Place::Docked => this.docked = true,
-                            }
-                            this.list_open = false;
-                            window.focus(&this.focus, cx);
-                            cx.notify();
-                        })
-                    })
+                    let lit = self.lit.as_ref() == Some(&w.id);
+                    let row = Pick::new(row, w.name.clone(), picked, line).lit(lit);
+                    let row = row.on_pick(move |window, cx| {
+                        view.update(cx, |this, cx| this.pick_listed(&id, window, cx))
+                    });
+                    row.into_any_element()
                 })
                 .collect();
             let title = div()
@@ -815,16 +890,21 @@ impl WindowLayout {
                 .text_size(text::DETAIL)
                 .text_color(color(t.text_secondary))
                 .child(title);
-            (!rows.is_empty()).then(|| div().flex().flex_col().child(title).children(rows))
+            std::iter::once(title.into_any_element()).chain(rows)
         };
-        let groups = [
-            group("Open", |w| w.open && !w.unknown),
-            group("Closed", |w| !w.open && !w.unknown),
-            group("Others", |w| w.unknown),
-        ];
-        let none = all.is_empty();
+        let rows: Vec<_> = self.listed(cx).into_iter().flat_map(group).collect();
+        let none = rows.is_empty();
+        // The keyboard is in the field, so a screen reader doesn't say by
+        // itself which row Enter picks.
+        let lit = (self.layout().zip(self.lit.as_ref())).and_then(|(l, id)| l.get(id));
+        let says = match none {
+            true => NOTHING.to_string(),
+            false => lit.map(|w| w.name.clone()).unwrap_or_default(),
+        };
+        let says = LiveRegion::new("lit-window", says);
         self.popup(window, cx)
             .top(size::CONTROL + size::S4)
+            .child(says.absolute().size_0().overflow_hidden())
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 if this.on_button != Some("over-list") {
                     this.list_open = false;
@@ -835,7 +915,8 @@ impl WindowLayout {
                 div().p(size::S8).child(
                     TextInput::new(&self.search)
                         .search()
-                        .placeholder("Search windows"),
+                        .placeholder("Search")
+                        .accessibility_label("Search All Windows"),
                 ),
             )
             .child(
@@ -843,10 +924,11 @@ impl WindowLayout {
                     .id("windows")
                     .max_h(size::CHECK_LIST)
                     .overflow_y_scroll()
+                    .track_scroll(&self.list_scroll)
                     .pb(size::S8)
-                    .children(groups.into_iter().flatten())
+                    .children(rows)
                     .when(none, |d| {
-                        let none = Note::new("No window is called that.", Tone::Secondary);
+                        let none = Note::new(NOTHING, Tone::Secondary);
                         d.child(div().px(size::S8).child(none))
                     }),
             )
@@ -905,7 +987,7 @@ impl WindowLayout {
                                         }
                                         set_text(&this.search, "", window, cx);
                                         this.search.update(cx, |s, cx| s.focus(window, cx));
-                                        cx.notify();
+                                        this.light_found(cx);
                                     })
                                 }),
                         ),
@@ -1133,6 +1215,14 @@ impl Render for WindowLayout {
                     window.focus(&this.focus, cx);
                     cx.stop_propagation();
                     cx.notify();
+                }
+                let searching = this.list_open && {
+                    let field = this.search.read(cx).focus_handle(cx);
+                    field.is_focused(window) && !ev.keystroke.modifiers.modified()
+                };
+                if let (true, key @ ("down" | "up")) = (searching, ev.keystroke.key.as_str()) {
+                    this.step_lit(key == "down", cx);
+                    cx.stop_propagation();
                 }
             }))
             .size_full()

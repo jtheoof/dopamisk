@@ -127,7 +127,7 @@ impl Form {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (add, added) = Choices::new(window, cx, |this: &mut Self, what, window, cx| {
+        let (add, added) = Choices::searched(window, cx, |this: &mut Self, what, window, cx| {
             let mut id = None;
             this.change(cx, |d| id = Some(d.add(what)));
             this.sync(window, cx);
@@ -432,19 +432,20 @@ impl Form {
 
 impl Widgets {
     fn new(id: usize, window: &mut Window, cx: &mut Context<Form>) -> Widgets {
-        let (what, whats) = Choices::new(window, cx, move |form: &mut Form, what, _, cx| {
+        let (what, whats) = Choices::searched(window, cx, move |form: &mut Form, what, _, cx| {
             form.change_line(id, cx, |line| line.set_what(what));
         });
         let (how, hows) = Choices::new(window, cx, move |form: &mut Form, how, _, cx| {
             form.change_line(id, cx, |line| line.condition.how = how);
         });
         let (category, categories) =
-            Choices::new(window, cx, move |form: &mut Form, category, _, cx| {
+            Choices::searched(window, cx, move |form: &mut Form, category, _, cx| {
                 form.change_line(id, cx, |line| line.set_category(category));
             });
-        let (value, values) = Choices::new(window, cx, move |form: &mut Form, value, _, cx| {
-            form.change_line(id, cx, |line| line.condition.value = value);
-        });
+        let (value, values) =
+            Choices::searched(window, cx, move |form: &mut Form, value, _, cx| {
+                form.change_line(id, cx, |line| line.condition.value = value);
+            });
         let typed = cx.new(|cx| InputState::new(window, cx));
         let typing = cx.subscribe(
             &typed,

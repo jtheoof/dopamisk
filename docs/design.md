@@ -341,9 +341,8 @@ What systems are coloured by, measured in the client's map in December
 
 It's chosen in **Map Filter**, as the client calls it: a dropdown in groups
 (Travel, Combat, Territory, Resources), with the client's names where it has
-the same, and with a search field. It has nine now, one fewer than the rule
-asks for, but with the groups it's long already, and more are to come. Only
-what works is listed.
+the same, and always with a search field (see Search in a dropdown): with the
+groups it's long already, and more are to come. Only what works is listed.
 
 What's counted (jumps, ships and pods destroyed, NPC kills) goes from yellow to
 orange, one ramp for all:
@@ -923,9 +922,11 @@ to stay readable on `hover` and `pressed`.
 **Search in a dropdown.** A list of 10 entries or more has a search field:
 about there a dropdown starts to scroll, and it takes reading to find
 something. That goes for a dropdown, a submenu and a list of checkboxes
-alike. What counts is how many are in it when it opens, so a list of
-characters or channels has the field only for a player with many. Numbers,
-durations and dates in their order never have one.
+alike, but the lists of checkboxes don't have it yet. What counts is how many
+are in it when it opens, so a list of characters or channels has the field
+only for a player with many. Map Filter, and All Windows in Window Layout,
+always have it, however short the list. Numbers, durations and dates in their
+order never have one.
 
 - **The field** is at the top, in the look of a long submenu's (see A long
   submenu): about 23 px high in a dropdown and 28 in a submenu, a magnifier,
@@ -937,7 +938,11 @@ durations and dates in their order never have one.
   lit row `primary` alone is too faint in some themes. A group without a match
   goes, name and all.
 - **The list shrinks** to what's found. The field and the list's top edge stay
-  where they are, so only its bottom moves.
+  where they are, so only its bottom moves. One that opens upwards, for want
+  of room below, keeps its height instead, and so its field stays put too.
+- **While something is typed** nothing joins or leaves a dropdown's list: that
+  waits until it's closed. A sign alone, such as "-", is as if nothing was
+  typed: the list stays whole, with the current choice lit.
 - **The keys**: the first match is lit, and Enter picks it, or ticks it in a
   list of checkboxes. Up and Down move. Esc clears the field, then closes the
   list.
@@ -945,9 +950,6 @@ durations and dates in their order never have one.
   One to three an entry, where its own name isn't what they'd type. They
   aren't shown.
 - **Nothing found**: "Nothing matches." in `text-secondary`.
-
-Set Destination's field came first and still differs: it says "Filter", finds
-a word's middle too, and lights a match only when it's the only one.
 
 **Button.** 32 px high, 1 px `border-control`, `control-fill`, label in
 `text`, an optional icon left of the label. The bottom-right corner is cut
@@ -1216,15 +1218,15 @@ EVE has none here. An NPC's ship is filled more than a player's.
 **A long submenu.** With more than 8 places the groups have a heading in
 `text-secondary`, which the keys pass by (Citadels, Engineering Complexes,
 Refineries, FLEX Structures, Other Structures, NPC Stations), and a field of
-28 px stays above them, "Filter" until something is typed. It needs no press:
-what's typed while the submenu is open goes there, and leaves the items with
-all the words in their name, their right side, their tooltip or their heading,
-without the headings. The only one left is lit, and Enter picks it. The
-arrows go into the list. Esc clears the field first, then closes the submenu:
-so it has no `×`, which a search field has.
+28 px stays above them, "Search" until something is typed. It needs no press:
+what's typed while the submenu is open goes there, and finds as in a dropdown
+(see Search in a dropdown), also by an item's right side, its tooltip and its
+heading. What's found is without the headings. Esc clears the field first,
+then closes the submenu: so it has no `×`, which a search field has.
 What was found the last time is there when it opens, also after a restart.
 What EVE answers while it's open joins at once, but never under the pointer
-or what the keys have lit: then it waits until they leave the submenu.
+or what the arrows have lit: then it waits until they leave the submenu. The
+first match stays lit as others join, so Enter picks the same.
 "Places in Menus", in the map's options, is a field with a checkbox for each
 kind and its types, all on at first. ESI doesn't tell a structure's services,
 so there's nothing to filter by them. What's left out is told at the
@@ -1484,7 +1486,7 @@ each may be one of the last scan's.
 tell something new and nothing was mined yet, the line under the tabs offers it, with
 "Keep Them" and a `×` that ends it for that session. "Use as Full Site" in the tab's menu
 does the same later on; if the site's name isn't known its submenu has those it can be,
-with a field to filter them. The full site's tab has "Forget Scanned Amounts". Each says
+with a search field from 10 on. The full site's tab has "Forget Scanned Amounts". Each says
 in that line what it did, with **Undo**, for ten minutes.
 
 **Sites** (Mining) is the first tab, always there, without a `×` or a menu. It lists

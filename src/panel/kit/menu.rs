@@ -31,7 +31,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{window_paddings, Icon};
 
 use super::layout::{tip_of_chosen, where_drawn, DrawnAt, Tip as _};
-use super::{checkbox, frame, icons, radio};
+use super::{checkbox, frame, icons, radio, search};
 use crate::panel::theme::{self, color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
@@ -247,11 +247,9 @@ impl MenuItem {
         self
     }
 
-    /// Whether it says all of `words`, in lowercase.
-    fn has(&self, words: &[String]) -> bool {
-        let says = [&self.label, &self.right, &self.more, &self.finds];
-        let says = says.map(|s| s.as_ref()).join(" ").to_lowercase();
-        words.iter().all(|word| says.contains(word))
+    /// Whether it says all that's typed.
+    fn has(&self, typed: &str) -> bool {
+        search::finds(&[&self.label, &self.right, &self.more, &self.finds], typed)
     }
 
     /// A row of characters, the first of a submenu: `all` ticks them all,
@@ -475,6 +473,9 @@ struct Open {
     before: Option<FocusHandle>,
     /// What was typed to filter the submenu that's open.
     typed: String,
+    /// What's lit there is the first that was found: neither the pointer nor
+    /// the keys went to it.
+    is_first: bool,
     /// There are other rows for the submenu, which wait for the pointer and
     /// the keys to leave it: nothing is to move under them.
     late: bool,
@@ -489,6 +490,7 @@ impl Open {
     /// goes, but each says what's true: a click there goes by it.
     fn take(&mut self, new: Groups) {
         let is_in_it = self.is_in_sub();
+        let found = self.found();
         let same_rows = |of: usize| {
             labels(&self.groups) == labels(&new) && rows_in(&self.groups, of) == rows_in(&new, of)
         };
@@ -515,24 +517,33 @@ impl Open {
         if let Some((of, lit)) = self.sub {
             if !self.items()[of].filters {
                 self.typed.clear();
-            } else if lit.is_none() {
-                self.light_only(of);
+            } else if lit.is_none() || self.is_first {
+                self.light_found(of);
+                // More came, maybe over it: Enter still picks the same.
+                let listed = self.listed(of);
+                let same = |was: MenuItem| listed.iter().flatten().position(|i| was.is(i));
+                if let Some(at) = found.and_then(same) {
+                    self.sub = Some((of, Some(at)));
+                }
             }
         }
     }
 
     fn is_in_sub(&self) -> bool {
-        self.sub.is_some_and(|(_, lit)| lit.is_some())
+        !self.is_first && self.sub.is_some_and(|(_, lit)| lit.is_some())
+    }
+
+    /// The first that was found, if that's what is lit.
+    fn found(&self) -> Option<MenuItem> {
+        let (of, lit) = self.sub.filter(|_| self.is_first)?;
+        self.listed(of).into_iter().flatten().nth(lit?)
     }
 
     /// What the submenu of this item lists, of what's typed.
     fn listed(&self, of: usize) -> Groups {
         let groups = self.items().get(of).map(|item| item.groups().to_vec());
         let groups = groups.unwrap_or_default();
-        let words: Vec<String> = (self.typed.split_whitespace())
-            .map(str::to_lowercase)
-            .collect();
-        if words.is_empty() {
+        if !search::asks(&self.typed) {
             return groups;
         }
         let (faces, others): (Vec<_>, Vec<_>) =
@@ -540,7 +551,7 @@ impl Open {
         let (notes, items): (Vec<_>, Vec<_>) = (others.into_iter())
             .filter(|i| i.is_note || !matches!(i.does, Does::Heading))
             .partition(|i| i.is_note);
-        let mut found: Vec<MenuItem> = items.into_iter().filter(|i| i.has(&words)).collect();
+        let mut found: Vec<MenuItem> = items.into_iter().filter(|i| i.has(&self.typed)).collect();
         if found.is_empty() {
             found.push(MenuItem::heading("Nothing matches."));
         }
@@ -552,7 +563,7 @@ impl Open {
         if sub.map(|(of, _)| of) != self.sub.map(|(of, _)| of) {
             self.typed.clear();
         }
-        self.face = None;
+        (self.face, self.is_first) = (None, false);
         self.sub = sub;
     }
 
@@ -569,7 +580,7 @@ impl Open {
         let listed = self.listed(of);
         let is_row = |i: usize| listed.iter().flatten().nth(i)?.row();
         self.face = item.and_then(is_row).map(|_| Faces::BUTTONS);
-        self.by_key = true;
+        (self.by_key, self.is_first) = (true, false);
         self.sub = Some((of, item));
     }
 
@@ -582,7 +593,7 @@ impl Open {
     }
 
     /// Whether a key is for the field of the submenu that's open, and what
-    /// it says then. The only one left is lit, for Enter to pick.
+    /// it says then. The first one found is lit, for Enter to pick.
     fn types(&mut self, ev: &KeyDownEvent) -> bool {
         let Some((of, _)) = self.sub else {
             return false;
@@ -605,18 +616,17 @@ impl Open {
             }
             _ => return false,
         }
-        self.light_only(of);
+        self.light_found(of);
         true
     }
 
-    fn light_only(&mut self, of: usize) {
+    fn light_found(&mut self, of: usize) {
         let listed = self.listed(of);
-        let items = listed.iter().flatten().enumerate();
-        let mut items = items.filter(|(_, i)| !i.is_passed() && i.row().is_none());
-        let first = items.next().map(|(at, _)| at);
-        let only = !self.typed.trim().is_empty() && items.next().is_none();
-        self.sub = Some((of, first.filter(|_| only)));
-        self.face = None;
+        let mut items = listed.iter().flatten();
+        let first = items.position(|i| !i.is_passed() && i.row().is_none());
+        let first = first.filter(|_| search::asks(&self.typed));
+        self.sub = Some((of, first));
+        (self.face, self.is_first) = (None, first.is_some());
     }
 
     /// Check an item, uncheck it, or choose it over the others of its group:
@@ -825,6 +835,7 @@ impl ContextMenu {
             seen: window.mouse_position(),
             before,
             typed: String::new(),
+            is_first: false,
             late: false,
         };
         if by_key.is_some() {
@@ -841,7 +852,7 @@ impl ContextMenu {
     /// What came while the pointer or the keys were in the submenu.
     fn catch_up(&mut self, cx: &mut Context<Self>) {
         let open = self.open.as_ref();
-        if open.is_some_and(|o| o.late && o.sub.is_none_or(|(_, lit)| lit.is_none())) {
+        if open.is_some_and(|o| o.late && !o.is_in_sub()) {
             self.renew(cx);
         }
     }
@@ -960,6 +971,7 @@ impl ContextMenu {
         let wait = if in_sub {
             if let Some((of, _)) = open.sub {
                 (open.lit, open.sub) = (Some(of), Some((of, Some(item))));
+                open.is_first = false;
             }
             None
         } else {
@@ -972,7 +984,7 @@ impl ContextMenu {
                 open.lit = Some(item);
             }
             if sub == Some(item) {
-                open.light_only(item);
+                open.light_found(item);
             }
             let items = open.items();
             let opens = items.get(item).is_some_and(|i| !i.inside().is_empty());
@@ -1029,9 +1041,6 @@ impl ContextMenu {
         if open.types(ev) {
             open.held = false;
             // The list is another one now, so what waited can join.
-            if open.late {
-                open.sub = open.sub.map(|(of, _)| (of, None));
-            }
             self.scroll.set_offset(Point::default());
             self.catch_up(cx);
             return cx.notify();
@@ -1093,7 +1102,7 @@ impl ContextMenu {
             "left" => open.put_sub(None),
             "escape" if !open.typed.is_empty() => {
                 open.typed.clear();
-                open.sub = open.sub.map(|(of, _)| (of, None));
+                (open.sub, open.is_first) = (open.sub.map(|(of, _)| (of, None)), false);
             }
             "escape" if open.sub.is_some() => open.put_sub(None),
             "escape" | "tab" => return self.close(window, cx),
@@ -1184,7 +1193,7 @@ impl ContextMenu {
             .children(children);
         let field = field.map(|typed| {
             let says = match typed.is_empty() {
-                true => div().text_color(color(t.text_secondary)).child("Filter"),
+                true => div().text_color(color(t.text_secondary)).child("Search"),
                 false => (div().flex().min_w_0().items_center())
                     .child(div().min_w_0().truncate().child(typed.to_string()))
                     .child(
@@ -1205,7 +1214,7 @@ impl ContextMenu {
             div()
                 .id("filter")
                 .role(Role::SearchInput)
-                .aria_label(format!("Filter: {typed}"))
+                .aria_label(format!("Search: {typed}"))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -1328,7 +1337,7 @@ impl ContextMenu {
                             // Also for a screen reader, which points at none.
                             if let Some(open) = &mut menu.open {
                                 open.sub = open.sub.map(|(of, _)| (of, Some(index)));
-                                open.face = Some(i);
+                                (open.face, open.is_first) = (Some(i), false);
                             }
                             // Let go of or pressed in the middle of the click,
                             // it's meant all the same.
@@ -1425,6 +1434,13 @@ impl ContextMenu {
             Does::Choose(on, _) => Some(radio::mark(on, false, t).into_any_element()),
             _ => (item.icon.clone()).map(|i| i.size(size::ICON).into_any_element()),
         };
+        // What was typed is underlined in what it found.
+        let typed = self.open.as_ref().map(|open| open.typed.as_str());
+        let typed = typed.filter(|typed| in_sub && !disabled && !typed.trim().is_empty());
+        let says = |text: &SharedString| match typed {
+            Some(typed) => search::marked(text, typed, t).into_any_element(),
+            None => text.clone().into_any_element(),
+        };
         let said = match &item.of {
             Some(of) => format!("{of}: {}", item.label).into(),
             None => item.label.clone(),
@@ -1461,7 +1477,7 @@ impl ContextMenu {
         let right = match item.right.is_empty() {
             true => None,
             false => {
-                let says = div().min_w_0().truncate().child(item.right.clone());
+                let says = div().min_w_0().truncate().child(says(&item.right));
                 let mut right = div().flex().min_w(size::MENU_RIGHT_MIN);
                 // The name is what it's about: this gives way first. But why
                 // it can't be done is always there whole.
@@ -1561,7 +1577,7 @@ impl ContextMenu {
                     .flex_auto()
                     .items_center()
                     .min_w_0()
-                    .child(div().min_w_0().truncate().child(item.label.clone()))
+                    .child(div().min_w_0().truncate().child(says(&item.label)))
                     .children(beside)
                     .children(marks),
             )
@@ -2079,6 +2095,7 @@ mod tests {
             seen: point(px(0.), px(0.)),
             before: None,
             typed: String::new(),
+            is_first: false,
             late: false,
         }
     }
@@ -2118,12 +2135,13 @@ mod tests {
         open.put_sub(Some((0, Some(1))));
         assert!(!press(&mut open, "space"), "it picks");
         assert_eq!(listed(&open).len(), 5);
-        // By type; several left, so none is lit.
+        // By type; the first one is lit, and Enter picks it.
         "astra"
             .chars()
             .for_each(|c| assert!(press(&mut open, &c.to_string())));
         assert_eq!(listed(&open), ["Gate Watch", "Moon Four"]);
-        assert_eq!(open.sub, Some((0, None)));
+        assert_eq!(open.sub, Some((0, Some(0))));
+        assert!(!open.is_in_sub(), "what EVE answers joins");
         assert!(press(&mut open, "space") && press(&mut open, "m"));
         assert_eq!(listed(&open), ["Moon Four"]);
         assert_eq!(open.sub, Some((0, Some(0))), "Enter picks it");
@@ -2146,10 +2164,37 @@ mod tests {
         open.put_sub(Some((0, None)));
         open.typed = "keepstar".into();
         assert_eq!(listed(&open), ["Delve Home", "2 left out"]);
-        open.light_only(0);
+        open.light_found(0);
         assert_eq!(open.sub, Some((0, Some(0))));
         open.typed = "sotiyo".into();
         assert_eq!(listed(&open), ["Nothing matches.", "2 left out"]);
+        // A sign alone finds nothing yet, and lights nothing.
+        open.typed = "-".into();
+        open.light_found(0);
+        assert_eq!(listed(&open), ["Delve Home", "Moon Four", "2 left out"]);
+        assert_eq!(open.sub, Some((0, None)));
+    }
+
+    #[test]
+    fn what_joins_leaves_the_first_one_found_lit() {
+        let menu = |names: &[&str]| {
+            let places = names.iter().map(|name| item(name)).collect();
+            vec![vec![
+                MenuItem::submenu("Set Destination", places).filtered(true)
+            ]]
+        };
+        let mut open = opened(menu(&["Gate Watch", "Moon Four"]));
+        open.put_sub(Some((0, None)));
+        open.typed = "ga".into();
+        open.light_found(0);
+        open.take(menu(&["Gate Camp", "Gate Watch", "Moon Four"]));
+        assert!(!open.late);
+        assert_eq!(open.listed(0).iter().flatten().count(), 2);
+        assert_eq!(open.sub, Some((0, Some(1))));
+        // But nothing joins under the pointer.
+        open.light(Some(0));
+        open.take(menu(&["Gate Watch"]));
+        assert!(open.late);
     }
 
     fn face(name: &str) -> Face {
@@ -2215,7 +2260,7 @@ mod tests {
         let listed = open.listed(0);
         let labels: Vec<_> = listed.iter().flatten().map(|i| i.label.as_ref()).collect();
         assert_eq!(labels, ["Characters", "Gate Watch"]);
-        open.light_only(0);
+        open.light_found(0);
         assert_eq!((open.sub, open.face), (Some((0, Some(1))), None));
         // With nobody ticked the keys begin at the characters.
         open.groups = vec![vec![places(true)]];
@@ -2310,7 +2355,7 @@ mod tests {
         assert_eq!(more.tip(false).unwrap(), "Fortizar · 2 items");
         let cut = "Example Fort\nFortizar · 2 items";
         assert_eq!(more.tip(true).unwrap(), cut);
-        assert!(more.has(&["items".into(), "fort".into()]));
+        assert!(more.has("items fort"));
         assert_eq!(item("a").more("Docked").tip(false).unwrap(), "Docked");
     }
 

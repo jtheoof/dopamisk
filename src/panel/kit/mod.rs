@@ -9,6 +9,7 @@
 //! - [`Colors`]: squares of colour to pick from.
 //! - [`Dropdown`] (with [`Choices`]) and [`TextInput`] (with a number
 //!   variant): GPUI Kit's `Select` and `Input` inside our field frame.
+//! - [`search`]: what a search field over a list finds.
 //! - [`CheckList`]: a field that opens a list of checkboxes with counts.
 //! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`Tip`],
 //!   [`Note`], [`ButtonRow`]:
@@ -57,6 +58,7 @@ mod names;
 pub mod opportunity_art;
 mod picture;
 mod radio;
+pub mod search;
 mod share;
 mod side_buttons;
 mod slider;

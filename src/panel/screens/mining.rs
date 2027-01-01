@@ -168,10 +168,11 @@ impl MiningSourcesView {
         }
         let mut columns = Vec::new();
         for role in Role::ALL {
-            let (choices, sub) = Choices::new(window, cx, move |this: &mut Self, title, _, cx| {
-                let mining = &this.shared.mining;
-                mining.update(cx, |m, cx| m.draft_column(role, title, cx));
-            });
+            let (choices, sub) =
+                Choices::searched(window, cx, move |this: &mut Self, title, _, cx| {
+                    let mining = &this.shared.mining;
+                    mining.update(cx, |m, cx| m.draft_column(role, title, cx));
+                });
             columns.push(choices);
             subs.push(sub);
         }

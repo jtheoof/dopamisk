@@ -265,7 +265,7 @@ impl AssetsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx));
-        let (owners, pick_owner) = Choices::new(
+        let (owners, pick_owner) = Choices::searched(
             window,
             cx,
             |this: &mut Self, owner: Option<String>, _, cx| {
@@ -275,7 +275,7 @@ impl AssetsView {
                 this.look(true, cx);
             },
         );
-        let (froms, pick_from) = Choices::new(
+        let (froms, pick_from) = Choices::searched(
             window,
             cx,
             |this: &mut Self, from: Option<String>, _, cx| {

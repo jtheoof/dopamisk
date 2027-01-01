@@ -13,7 +13,7 @@ use gpui::{
 
 use super::files::Owner;
 use super::*;
-use crate::panel::kit::{picture, ContextMenu, MenuItem, Tip as _, Truncated};
+use crate::panel::kit::{picture, search, ContextMenu, MenuItem, Tip as _, Truncated};
 use crate::panel::pilots::{Drawn, Known, Viewer};
 use crate::panel::screens::characters::DragGhost;
 use crate::pilots::pictures::Picture;
@@ -72,8 +72,11 @@ impl RowMenu {
         let accounts = read.owners(Who::Account).iter();
         let accounts = accounts.map(|a| to(a.name.clone().into(), Some(a.id)));
         let accounts = vec![accounts.collect(), vec![to("No Account".into(), None)]];
+        let long = search::is_long(accounts.iter().map(Vec::len).sum());
         let unnamed = (!owner.is_named()).then_some("Name not known");
-        let item = MenuItem::submenu_of("Move to Account", accounts).blocked(unnamed);
+        let item = MenuItem::submenu_of("Move to Account", accounts)
+            .filtered(long)
+            .blocked(unnamed);
         self.of = of;
         (self.menu).update(cx, |m, cx| m.open(vec![vec![item]], at, by_key, window, cx));
         cx.notify();
