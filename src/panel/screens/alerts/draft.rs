@@ -425,7 +425,13 @@ impl Draft {
                 let mut happens = tidied(&self.threat.happens);
                 let place = |h: &Happening| Happening::THREATS.iter().position(|t| t == h);
                 happens.of.sort_by_key(place);
-                When::Threat(Threat { of, names, happens })
+                let no_rats = self.threat.no_rats && self.threat.of.contains(&Watch::Grid);
+                When::Threat(Threat {
+                    of,
+                    names,
+                    no_rats,
+                    happens,
+                })
             }
             Kind::Eve => {
                 let of = Group::ALL.into_iter();

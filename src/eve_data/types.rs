@@ -9,6 +9,19 @@ const JSON: &str = include_str!("../../assets/eve/types.json");
 
 /// Category IDs, as in the game's data.
 pub const SHIP: u32 = 6;
+/// The categories of what players have in space, and of what's there anyway.
+const NOT_NPCS: [&str; 10] = [
+    "Ship",
+    "Drone",
+    "Fighter",
+    "Deployable",
+    "Starbase",
+    "Structure",
+    "Sovereignty Structures",
+    "Orbitals",
+    "Station",
+    "Celestial",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Type {
@@ -208,6 +221,17 @@ impl Types {
     /// Whether an NPC is called exactly that, in English.
     pub fn is_npc(&self, name: &str) -> bool {
         self.npcs.contains(name)
+    }
+
+    /// Whether what has such a type on the overview, or one that starts like
+    /// this, is an NPC for sure.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn is_npcs_only(&self, start: &str) -> bool {
+        let category = |t: &Type| self.categories[&self.groups[&t.group].category].as_str();
+        let mut alike = (self.types.values()).filter(|t| t.name.starts_with(start));
+        start.len() >= 3
+            && self.npcs.iter().any(|name| name.starts_with(start))
+            && !alike.any(|t| NOT_NPCS.contains(&category(t)))
     }
 
     /// How many m³ a ship's mining hold takes: without skills, and with all of

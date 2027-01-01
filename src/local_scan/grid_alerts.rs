@@ -8,6 +8,9 @@
 //! count that holds becomes the new baseline). A client that lists more
 //! than its baseline alerts.
 //!
+//! For alerts that leave out rats the entries are read first, and a list
+//! of nothing but rats stays quiet: see [`Count::is_news`].
+//!
 //! Each alerting tab has its own baselines: going from a tab listing 2 to
 //! one listing 3 isn't 3 newcomers.
 //!
@@ -25,6 +28,68 @@ use super::alerts::SETTLE;
 /// system is taken for the same arrival.
 pub const ECHO: Duration = Duration::from_secs(4);
 
+/// For how long a list that got no longer has to have more that may be a
+/// pilot: a rat may be hard to read for a moment.
+const STEADY: Duration = Duration::from_secs(3);
+
+/// How many entries an overview lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Count {
+    pub all: u32,
+    /// Those read for sure as a ship somebody flies, and as an NPC. None
+    /// where rats count as anything else does.
+    pub ships: u32,
+    pub rats: u32,
+}
+
+impl Count {
+    /// Any of them may be anything.
+    pub fn untold(all: u32) -> Count {
+        Count {
+            all,
+            ..Count::default()
+        }
+    }
+
+    /// Whether to alert, with at most `before` there until now: more ships,
+    /// or more of anything unless all are rats. The ships by themselves, as
+    /// one may come while rats die, and the list gets no longer.
+    fn is_news(self, before: Count) -> bool {
+        self.ships > before.ships || (self.all > before.all && self.all > self.rats)
+    }
+
+    /// Those that may be a pilot.
+    fn others(self) -> u32 {
+        self.all.saturating_sub(self.rats)
+    }
+
+    fn most(self, other: Count) -> Count {
+        Count {
+            all: self.all.max(other.all),
+            ships: self.ships.max(other.ships),
+            rats: self.rats.max(other.rats),
+        }
+    }
+
+    /// "3 entries", "1 pilot, 3 rats".
+    pub fn words(self) -> String {
+        let rest = self.all.saturating_sub(self.ships + self.rats);
+        words(self.ships, rest, self.rats)
+    }
+}
+
+/// How many of each there are, without those there are none of.
+pub fn words(pilots: u32, entries: u32, rats: u32) -> String {
+    let each = [
+        (pilots, "pilot", "pilots"),
+        (entries, "entry", "entries"),
+        (rats, "rat", "rats"),
+    ];
+    let each = each.into_iter().filter(|(n, ..)| *n > 0);
+    let each = each.map(|(n, one, more)| format!("{n} {}", if n == 1 { one } else { more }));
+    each.collect::<Vec<_>>().join(", ")
+}
+
 /// What a client's overview shows.
 #[derive(Debug, Clone)]
 pub struct Client {
@@ -36,7 +101,7 @@ pub struct Client {
     pub tab: Option<String>,
     /// Entries listed; `None` when a tab that doesn't alert is selected or
     /// the client has no recent frame: its baselines are kept as they were.
-    pub entries: Option<u32>,
+    pub entries: Option<Count>,
 }
 
 /// One notification to send.
@@ -48,11 +113,29 @@ pub struct Alert {
     /// The tab's name.
     pub tab: Option<String>,
     /// The most entries any of `characters` lists.
-    pub entries: u32,
+    pub entries: Count,
     /// One of them listed others already.
     pub grows: bool,
     /// The clients that see more than before, in input order.
     pub characters: Vec<String>,
+}
+
+/// What a client listed once.
+struct Seen {
+    at: Instant,
+    count: Count,
+    /// How many that may be a pilot are old news: there for `STEADY`, or
+    /// alerted for.
+    others: u32,
+}
+
+/// How many that may be a pilot are there for `STEADY` now.
+fn steady(seen: &VecDeque<Seen>, now: Instant, count: Count) -> u32 {
+    let Some(first) = seen.iter().rposition(|s| s.at + STEADY <= now) else {
+        return 0;
+    };
+    let others = seen.range(first..).map(|s| s.count.others());
+    others.fold(count.others(), u32::min)
 }
 
 /// A character or a place, and a saved tab's name (`None` unsaved).
@@ -63,9 +146,9 @@ pub struct Alerts {
     /// (Character, tab) -> its counts over the last `SETTLE`, oldest
     /// first. The latest is kept however old, so a client that went to
     /// another tab comes back to the count it left.
-    seen: HashMap<Key, VecDeque<(Instant, u32)>>,
+    seen: HashMap<Key, VecDeque<Seen>>,
     /// (Place, tab) -> when it last alerted, and for how many entries.
-    last: HashMap<Key, (Instant, u32)>,
+    last: HashMap<Key, (Instant, Count)>,
 }
 
 impl Alerts {
@@ -85,14 +168,25 @@ impl Alerts {
                 .seen
                 .entry((c.character.clone(), c.tab.clone()))
                 .or_default();
-            while seen.len() > 1 && seen[0].0 + SETTLE < now {
+            while seen.len() > 1 && seen[0].at + SETTLE < now {
                 seen.pop_front();
             }
-            let baseline = seen.iter().map(|&(_, n)| n).max().unwrap_or(0);
-            seen.push_back((now, entries));
-            if entries <= baseline {
+            let baseline = seen.iter().map(|s| s.count);
+            let baseline = baseline.fold(Count::default(), Count::most);
+            // One in the place of a rat that died, and can't be read.
+            let steady = steady(seen, now, entries);
+            let known = seen.iter().map(|s| s.others).max().unwrap_or(0);
+            let replaces = baseline.rats > 0 && steady > known;
+            let is_news = replaces || entries.is_news(baseline);
+            seen.push_back(Seen {
+                at: now,
+                count: entries,
+                others: if is_news { entries.others() } else { steady },
+            });
+            if !is_news {
                 continue;
             }
+            let grows = baseline.all > baseline.rats;
             let (place, known) = match &c.system {
                 Some(s) => (s.clone(), true),
                 None => (c.character.clone(), false),
@@ -100,8 +194,10 @@ impl Alerts {
             let key = (place, c.tab.clone());
             match rising.iter_mut().find(|r| r.0 == key) {
                 Some((_, alert)) => {
-                    alert.entries = alert.entries.max(entries);
-                    alert.grows |= baseline > 0;
+                    if (entries.ships, entries.all) > (alert.entries.ships, alert.entries.all) {
+                        alert.entries = entries;
+                    }
+                    alert.grows |= grows;
                     alert.characters.push(c.character.clone());
                 }
                 None => {
@@ -110,7 +206,7 @@ impl Alerts {
                         known_system: known,
                         tab: key.1.clone(),
                         entries,
-                        grows: baseline > 0,
+                        grows,
                         characters: vec![c.character.clone()],
                     };
                     rising.push((key, alert));
@@ -121,7 +217,9 @@ impl Alerts {
         let mut alerts = Vec::new();
         for (key, alert) in rising {
             let told = self.last.get(&key);
-            if told.is_some_and(|&(_, n)| alert.entries <= n) {
+            if told.is_some_and(|&(_, n)| {
+                !alert.entries.is_news(n) && alert.entries.others() <= n.others()
+            }) {
                 continue;
             }
             self.last.insert(key, (now, alert.entries));
@@ -146,7 +244,7 @@ mod tests {
             character: character.into(),
             system: system.map(Into::into),
             tab: None,
-            entries,
+            entries: entries.map(Count::untold),
         }
     }
 
@@ -161,7 +259,7 @@ mod tests {
             .map(|a| {
                 (
                     a.place.as_str(),
-                    a.entries,
+                    a.entries.all,
                     a.characters.iter().map(String::as_str).collect(),
                 )
             })
@@ -274,5 +372,84 @@ mod tests {
         );
         assert_eq!(sent(&sent_now), [("A", 1, vec!["A"]), ("B", 1, vec!["B"])]);
         assert!(!sent_now[0].known_system);
+    }
+
+    /// A's overview with so many ships, rats, and what couldn't be read.
+    fn read(ships: u32, rats: u32, unread: u32) -> [Client; 1] {
+        let mut a = client("A", Some("X"), None);
+        let all = ships + rats + unread;
+        a.entries = Some(Count { all, ships, rats });
+        [a]
+    }
+
+    #[test]
+    fn rats_alone_stay_quiet_and_anything_else_alerts() {
+        let mut alerts = Alerts::default();
+        let mut words = |sees: [Client; 1], secs: u64| {
+            let sent = alerts.update(&sees, at(secs * 1000));
+            sent.first().map(|a| (a.entries.words(), a.grows))
+        };
+        let said = |words: &str, grows| Some((words.to_string(), grows));
+        assert_eq!(words(read(0, 3, 0), 0), None);
+        assert_eq!(words(read(0, 12, 0), 10), None);
+        // A pilot with them.
+        assert_eq!(words(read(1, 12, 0), 20), said("1 pilot, 12 rats", false));
+        assert_eq!(words(read(1, 12, 0), 21), None);
+        // One that can't be read.
+        let unread = said("1 pilot, 1 entry, 12 rats", true);
+        assert_eq!(words(read(1, 12, 1), 30), unread);
+    }
+
+    #[test]
+    fn a_pilot_after_some_rats_died_alerts() {
+        let mut alerts = Alerts::default();
+        assert!(alerts.update(&read(0, 12, 0), at(0)).is_empty());
+        assert!(alerts.update(&read(0, 5, 0), at(5000)).is_empty());
+        // Fewer are listed than a moment ago.
+        assert_eq!(alerts.update(&read(1, 4, 0), at(6000)).len(), 1);
+        // Another one right after, while more rats die.
+        assert_eq!(alerts.update(&read(2, 2, 0), at(7000)).len(), 1);
+        assert!(alerts.update(&read(2, 2, 0), at(8000)).is_empty());
+    }
+
+    #[test]
+    fn one_who_cant_be_read_in_the_place_of_a_rat_alerts() {
+        // The seconds at which it alerts, seen once a second.
+        let when = |sees: &dyn Fn(u64) -> [Client; 1]| -> Vec<u64> {
+            let mut alerts = Alerts::default();
+            let mut is_told = |s: &u64| !alerts.update(&sees(*s), at(s * 1000)).is_empty();
+            (0..120).filter(|s| is_told(s)).collect()
+        };
+        let comes = |s| {
+            if s < 10 {
+                read(0, 12, 0)
+            } else {
+                read(0, 11, 1)
+            }
+        };
+        assert_eq!(when(&comes), [13]);
+        // With one there that can't be read either, and while rats die.
+        let second = |s| match s {
+            0..=9 => read(0, 11, 1),
+            10..=19 => read(0, 9, 2),
+            _ => read(0, 5, 2),
+        };
+        assert_eq!(when(&second), [0, 13]);
+        // A rat that can't be read now and then.
+        let blinks = |s| {
+            if s % 5 > 2 {
+                read(0, 11, 1)
+            } else {
+                read(0, 12, 0)
+            }
+        };
+        assert_eq!(when(&blinks), [0; 0]);
+        // Where rats count, a list that got no longer is no news.
+        let counts = |s| {
+            let mut a = read(0, 0, 0);
+            a[0].entries = Some(Count::untold(if s < 60 && s % 5 > 0 { 3 } else { 5 }));
+            a
+        };
+        assert_eq!(when(&counts), [0]);
     }
 }

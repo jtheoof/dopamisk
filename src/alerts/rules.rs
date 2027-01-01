@@ -573,6 +573,12 @@ impl Rule {
         self.popup && matches!(&self.when, When::Threat(t) if t.names)
     }
 
+    /// Whether it goes off for what `watch` sees only once rats are told from
+    /// the rest.
+    pub fn leaves_out_rats(&self, watch: Watch) -> bool {
+        watch == Watch::Grid && matches!(&self.when, When::Threat(t) if t.no_rats)
+    }
+
     /// The pause after something that happened to a character. A fight goes on
     /// and on, while each hostile who comes is news: "each time" is meant for
     /// those where a rule has both.
@@ -1015,6 +1021,9 @@ pub struct Threat {
     /// to EVE's public API, and the pilots' IDs to zKillboard.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub names: bool,
+    /// On the overview, rats alone don't set it off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_rats: bool,
     /// What happens to one of my characters, and is a threat.
     #[serde(skip_serializing_if = "nothing_happens")]
     pub happens: Game,
@@ -1434,9 +1443,13 @@ impl When {
             When::Mining(m) if m.of.is_empty() => "When …".into(),
             When::Mining(m) => format!("When {}", any_of(&m.words())),
             When::Threat(t) => {
+                let new = match t.no_rats {
+                    true => "something new, other than rats, is on the overview",
+                    false => "something new is on the overview",
+                };
                 let seen = [
                     (Watch::Local, "a hostile shows up in Local"),
-                    (Watch::Grid, "something new is on the overview"),
+                    (Watch::Grid, new),
                 ];
                 let seen = seen.into_iter().filter(|(watch, _)| t.of.contains(watch));
                 let seen: Vec<String> = seen.map(|(_, says)| says.to_string()).collect();
@@ -1941,6 +1954,21 @@ mod tests {
         let text = toml::to_string(&rule).unwrap();
         assert!(text.contains("of = [\"overview\"]"), "{text}");
         assert_eq!(toml::from_str::<Rule>(&text).unwrap(), rule);
+        // Written before rats could be left out: they count.
+        assert!(!text.contains("rats") && !rule.leaves_out_rats(Watch::Grid));
+        let mut without = rule.clone();
+        without.when = When::Threat(Threat {
+            of: Watch::ALL.to_vec(),
+            no_rats: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            without.when.sentence(),
+            "When a hostile shows up in Local or something new, other than rats, is on the overview"
+        );
+        let text = toml::to_string(&without).unwrap();
+        assert_eq!(toml::from_str::<Rule>(&text).unwrap(), without);
+        assert!(without.leaves_out_rats(Watch::Grid) && !without.leaves_out_rats(Watch::Local));
         let mut settings = AlertSettings {
             rules: vec![rule],
             ..Default::default()

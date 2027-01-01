@@ -192,7 +192,7 @@ mod tests {
                 character: "A".into(),
                 system: Some("HED-GP".into()),
                 tab: Some("Combat".into()),
-                entries: seen,
+                entries: seen.map(grid_alerts::Count::untold),
             }];
             let told = local.update(&there, at(second)).len();
             let told = (told, grid.update(&entries, at(second)).len());

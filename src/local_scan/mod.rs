@@ -21,7 +21,8 @@
 //!   line, and how many entries does it list.
 //! - `alerts` turns the threat counts into one notification per system,
 //!   and a new one when more threats show up; `grid_alerts` does the
-//!   same for each client's overview entries.
+//!   same for each client's overview entries, without the rats for the
+//!   alerts that leave them out (`who::rats` tells them apart).
 //! - `judge` says which of the user's alerts a threat sets off, and what
 //!   they do.
 //! - `who` reads the names next to the flags, and the pilots and ships of
@@ -71,10 +72,13 @@ use crate::eve_data;
 use crate::eve_settings::layout::Layout;
 use crate::notify::{self, Urgency};
 use alerts::{Alerts, Baseline, Client, Samples, HOLD};
+use grid_alerts::Count;
 use judge::Judge;
 use systems::SystemTracker;
 #[cfg(unix)]
 use who::nothing::Nothing;
+#[cfg(unix)]
+use who::rats;
 
 /// How often each system's Local is captured (one of its clients at a
 /// time, in turn), plus up to `JITTER_MS`. Often enough that a blinking flag
@@ -280,6 +284,9 @@ pub struct Shared {
     /// Why each watcher's last names couldn't be read.
     #[cfg(unix)]
     pub unnamed: who::Troubles,
+    /// An alert leaves out rats, and in some client none of what's listed could
+    /// be told from them.
+    pub rats_untold: AtomicBool,
     /// The characters whose client has a window, seen or not.
     #[cfg(unix)]
     windows: Mutex<HashSet<String>>,
@@ -308,6 +315,7 @@ impl Shared {
             resting: Mutex::new(HashSet::new()),
             #[cfg(unix)]
             unnamed: who::Troubles::default(),
+            rats_untold: AtomicBool::new(false),
             #[cfg(unix)]
             windows: Mutex::default(),
         }
@@ -432,6 +440,14 @@ impl Shared {
         lock(&self.alerts).threats(watch).next().is_some()
     }
 
+    /// Whether an alert is on for the overview that leaves out rats (or one that
+    /// doesn't).
+    fn grid_alerting(&self, no_rats: bool) -> bool {
+        let alerts = lock(&self.alerts);
+        let mut its = alerts.threats(Watch::Grid);
+        its.any(|r| r.leaves_out_rats(Watch::Grid) == no_rats)
+    }
+
     /// Whether `watch` wants frames. With an alert on also without a region:
     /// a snapshot shows where it is, for who has to write it by hand.
     fn watching(&self, watch: Watch) -> bool {
@@ -449,6 +465,13 @@ impl Shared {
     #[cfg(unix)]
     fn names(&self, watch: Watch) -> bool {
         lock(&self.alerts).threats(watch).any(|r| r.looks_up())
+    }
+
+    /// Whether what `watch` sees is read after an alert. On the overview always:
+    /// what there is can be said without looking anybody up.
+    #[cfg(unix)]
+    fn reads(&self, watch: Watch) -> bool {
+        self.names(watch) || (watch == Watch::Grid && self.alerting(watch))
     }
 
     /// Whether frames are wanted at all.
@@ -648,6 +671,8 @@ struct Told<'a> {
     grows: bool,
     /// Who sees it.
     of: &'a [String],
+    /// Only for the alerts that leave out rats: there's more than those.
+    no_rats: bool,
 }
 
 /// What was done about it, for the panel.
@@ -698,6 +723,35 @@ struct GridState {
     /// The region with the most entries over the last `HOLD` (when, the
     /// crop, the boxes): saved when an alert fires.
     last_hit: Option<(Instant, RgbImage, Vec<detect::Flag>)>,
+    /// The last one in which rats were told apart.
+    #[cfg(unix)]
+    read: Option<rats::Reading>,
+}
+
+impl GridState {
+    /// What the tab that alerts lists, with the rats told apart if they're to
+    /// be left out. None if that wasn't seen lately.
+    fn count(&self, no_rats: bool) -> Option<Count> {
+        let is_fresh = |at: Instant| at.elapsed() < GRID_CAPTURE + STALE;
+        #[cfg(unix)]
+        if no_rats {
+            return self.reading().map(|r| r.count);
+        }
+        let _ = no_rats;
+        let count = || self.samples.count().map(Count::untold);
+        self.last_shot
+            .filter(|at| is_fresh(*at))
+            .and_then(|_| count())
+    }
+
+    /// The last one of the tab that alerts, if it's not old.
+    #[cfg(unix)]
+    fn reading(&self) -> Option<&rats::Reading> {
+        let is_now = |r: &&rats::Reading| {
+            r.at.elapsed() < GRID_CAPTURE + STALE && self.tab.as_ref() == Some(&r.tab)
+        };
+        self.read.as_ref().filter(is_now)
+    }
 }
 
 impl ClientState {
@@ -712,6 +766,10 @@ struct Scanner {
     clients: HashMap<String, ClientState>,
     alerts: Alerts,
     grid_alerts: grid_alerts::Alerts,
+    /// For those that leave out rats, which tells them apart.
+    no_rats: grid_alerts::Alerts,
+    #[cfg(unix)]
+    rats: Option<rats::Reader>,
     judge: Judge,
     /// Who was there while the alerts were off isn't told of.
     baseline: Baseline,
@@ -738,6 +796,9 @@ impl Scanner {
             clients: HashMap::new(),
             alerts: Alerts::default(),
             grid_alerts: grid_alerts::Alerts::default(),
+            no_rats: grid_alerts::Alerts::default(),
+            #[cfg(unix)]
+            rats: None,
             judge: Judge::default(),
             baseline: Baseline::default(),
             quiet: false,
@@ -783,7 +844,7 @@ impl Scanner {
                     overviews.refresh();
                 }
                 #[cfg(unix)]
-                if Watch::ALL.map(|w| self.names(w)).contains(&true) {
+                if Watch::ALL.map(|w| self.shared.reads(w)).contains(&true) {
                     self.who.start(&self.shared);
                 }
             }
@@ -797,6 +858,8 @@ impl Scanner {
             if let Ok(shot) = shots.recv_timeout(Duration::from_millis(50)) {
                 self.on_shot(shot, &tracker);
             }
+            #[cfg(unix)]
+            self.take_readings(&tracker);
 
             if last_turn.elapsed() >= turn_gap {
                 last_turn = Instant::now();
@@ -818,11 +881,18 @@ impl Scanner {
                         s.system = Some(change.system.clone());
                     }
                 }
-                self.check(&tracker);
-                self.check_grid(&tracker);
-                self.tell_locals(&tracker);
+                self.check_all(&tracker);
             }
         }
+    }
+
+    /// Alert for all that's new, in Local and on the overviews.
+    fn check_all(&mut self, tracker: &SystemTracker) {
+        self.check(tracker);
+        self.check_grid(false, tracker);
+        // Also without a reading: there's none if nobody can read.
+        self.check_grid(true, tracker);
+        self.tell_locals(tracker);
     }
 
     #[cfg(unix)]
@@ -890,12 +960,6 @@ impl Scanner {
         }
     }
 
-    /// Whether the names `watch` sees are to be looked up.
-    #[cfg(unix)]
-    fn names(&self, watch: Watch) -> bool {
-        self.shared.names(watch)
-    }
-
     /// After an alert, have the names of the next frames read as well:
     /// `flags` and `marks` are what was found in them.
     #[cfg(unix)]
@@ -925,7 +989,7 @@ impl Scanner {
             let (Some(image), Some(rows)) = (crop.and_then(|c| c.image.as_ref()), rows) else {
                 continue;
             };
-            if self.names(watch) && self.who.is_open(watch, character) {
+            if self.shared.reads(watch) && self.who.is_open(watch, character) {
                 let clients = self.played(tracker);
                 self.who.saw(watch, character, image, rows, clients);
             }
@@ -949,10 +1013,14 @@ impl Scanner {
             Watch::Local => vec![told.place.to_string()],
             Watch::Grid => told.of.to_vec(),
         };
-        let does = (self.judge).judge(&settings, told.watch, &places, Instant::now());
+        let does = (self.judge).judge(&settings, told.watch, told.no_rats, &places, Instant::now());
         let Some(does) = does else {
             #[cfg(unix)]
-            self.rested(told, judge::reasons(&settings, told.watch), tracker);
+            self.rested(
+                told,
+                judge::reasons(&settings, told.watch, told.no_rats),
+                tracker,
+            );
             return;
         };
         // Where there's no panel to show ours, the desktop's takes its place.
@@ -1045,6 +1113,7 @@ impl Scanner {
             time: crate::intel::positions::now(),
             count: told.count,
             what: told.what.clone(),
+            names: done.names,
             because: done.because,
             grows: told.grows,
             held_back: done.held_back,
@@ -1053,7 +1122,8 @@ impl Scanner {
             urgency: done.urgency,
         };
         who::tell(who::News::Counted(told_of.clone()));
-        let Some((_, seen)) = best.filter(|_| done.names) else {
+        let is_read = done.names || (watch == Watch::Grid && done.card);
+        let Some((_, seen)) = best.filter(|_| is_read) else {
             return;
         };
         // All of a system see the same Local, but each its own grid.
@@ -1235,6 +1305,23 @@ impl Scanner {
                     let boxes = marks.clone().unwrap_or_default();
                     state.last_hit = Some((now, image.clone(), boxes));
                 }
+                #[cfg(unix)]
+                if let (true, Some(image), Some(tab)) =
+                    (self.shared.grid_alerting(true), &crop.image, &state.tab)
+                {
+                    let look = rats::Look {
+                        character: character.to_string(),
+                        tab: tab.clone(),
+                        picture: image.clone(),
+                        boxes: marks.clone().unwrap_or_default(),
+                    };
+                    let reader = self.rats.get_or_insert_with(rats::Reader::start);
+                    if let Err(look) = reader.read(look) {
+                        // Nobody reads: everything alerts.
+                        self.rats = None;
+                        state.read = Some(rats::Reading::untold(look));
+                    }
+                }
             }
             // A tab that doesn't alert, no tab, or the picker's box.
             _ => state.samples.clear(),
@@ -1382,6 +1469,7 @@ impl Scanner {
                 what: threats_label(alert.threats),
                 grows: alert.grows,
                 of: &alert.characters,
+                no_rats: false,
             };
             self.alert(&told, "Danger in Local", &body, tracker);
             let stamp = LocalTime::now().file_stamp();
@@ -1398,8 +1486,33 @@ impl Scanner {
         }
     }
 
-    fn check_grid(&mut self, tracker: &SystemTracker) {
-        if !self.shared.alerting(Watch::Grid) || self.shared.trial(Watch::Grid).is_some() {
+    /// Take what was read, and alert at once if there's more than rats.
+    #[cfg(unix)]
+    fn take_readings(&mut self, tracker: &SystemTracker) {
+        let readings = self.rats.as_ref().map(rats::Reader::readings);
+        let mut is_new = false;
+        for reading in readings.into_iter().flatten() {
+            if let Some(client) = self.clients.get_mut(&reading.character) {
+                client.grid.read = Some(reading);
+                is_new = true;
+            }
+        }
+        if is_new {
+            self.check_grid(true, tracker);
+        }
+    }
+
+    /// Alert for what's new on the overviews: the alerts that leave out rats,
+    /// or the others.
+    fn check_grid(&mut self, no_rats: bool, tracker: &SystemTracker) {
+        #[cfg(unix)]
+        if no_rats {
+            let mut readings = self.clients.values().filter_map(|c| c.grid.reading());
+            let is_untold = readings.any(|r| r.count.all > 0 && !r.is_told);
+            let rats_untold = &self.shared.rats_untold;
+            rats_untold.store(is_untold, Ordering::Relaxed);
+        }
+        if !self.shared.grid_alerting(no_rats) || self.shared.trial(Watch::Grid).is_some() {
             return;
         }
         let mut clients: Vec<grid_alerts::Client> = self
@@ -1409,21 +1522,20 @@ impl Scanner {
                 character: character.clone(),
                 system: tracker.system_of(character).map(str::to_string),
                 tab: c.grid.tab.clone(),
-                entries: c
-                    .grid
-                    .last_shot
-                    .is_some_and(|t| t.elapsed() < GRID_CAPTURE + STALE)
-                    .then(|| c.grid.samples.count())
-                    .flatten(),
+                entries: c.grid.count(no_rats),
             })
             .collect();
         clients.sort_by(|a, b| a.character.cmp(&b.character));
-        let mut alerts = self.grid_alerts.update(&clients, Instant::now());
+        let alerts = match no_rats {
+            true => &mut self.no_rats,
+            false => &mut self.grid_alerts,
+        };
+        let mut alerts = alerts.update(&clients, Instant::now());
         alerts.retain(|_| !self.quiet);
         for alert in alerts {
             let what = match &alert.tab {
-                Some(tab) => format!("{} on {tab}", entries_label(alert.entries)),
-                None => entries_label(alert.entries),
+                Some(tab) => format!("{} on {tab}", alert.entries.words()),
+                None => alert.entries.words(),
             };
             let body = if alert.known_system {
                 format!(
@@ -1439,10 +1551,11 @@ impl Scanner {
                 watch: Watch::Grid,
                 place: &alert.place,
                 known_system: alert.known_system,
-                count: alert.entries,
+                count: alert.entries.all,
                 what,
                 grows: alert.grows,
                 of: &alert.characters,
+                no_rats,
             };
             self.alert(&told, "New on grid", &body, tracker);
             let stamp = LocalTime::now().file_stamp();
@@ -1777,6 +1890,84 @@ mod tests {
             version,
             span: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_a_reader_all_entries_alert() {
+        use crate::alerts::rules::{BuiltIn, Rule, Threat, When};
+        let _one = lock(&who::ONE_TEST);
+        let picture = overview::tests::overview(0, 2);
+        let overview::Reading::Tab { line, .. } = overview::read(&picture, None) else {
+            panic!("no tab");
+        };
+        let label = overview::label(&picture, &line).unwrap();
+        let mut combat = tab("Combat", label, true, overview::LABEL_VERSION);
+        combat.span = Some([line.x, line.x + line.width]);
+        let when = When::Threat(Threat {
+            of: vec![Watch::Grid],
+            no_rats: true,
+            ..Default::default()
+        });
+        // It only tells the Intel window: no sound, no card.
+        let mut rule = Rule::new(when, BuiltIn::Alarm);
+        (rule.sound, rule.popup, rule.desktop) = (None, false, false);
+        let mut config = Config::build_default(1920, 1080);
+        config.grid_scan.tabs = vec![combat];
+        config.alerts.rules = vec![rule];
+        let mut scanner = Scanner::new(Arc::new(Shared::new(&config)));
+        let tracker = SystemTracker::new(PathBuf::new());
+        let region = ScanRegion {
+            x: 0,
+            y: 0,
+            width: picture.width(),
+            height: picture.height(),
+            client: None,
+            tab_line: Some(line.y),
+        };
+        scanner.rats = Some(rats::Reader::gone());
+        let shot = Shot {
+            character: "Mia Hart".into(),
+            size: picture.dimensions(),
+            local: None,
+            grid: Some(Crop {
+                image: Some(picture),
+                scale: (1.0, 1.0),
+                trial: false,
+                region: Some(region),
+            }),
+            full: None,
+        };
+        scanner.on_shot(shot, &tracker);
+        // No picture of it is to be saved.
+        scanner.clients.get_mut("Mia Hart").unwrap().grid.last_hit = None;
+        scanner.check_all(&tracker);
+        assert_eq!(scanner.told, 1);
+        let is_untold = |scanner: &Scanner| scanner.shared.rats_untold.load(Ordering::Relaxed);
+        assert!(is_untold(&scanner));
+
+        // Another client's that's read doesn't hide that.
+        let read = |is_told| {
+            let mut client = ClientState {
+                last_shot: Some(Instant::now()),
+                ..Default::default()
+            };
+            client.grid.tab = Some("Combat".into());
+            client.grid.read = Some(rats::Reading {
+                character: String::new(),
+                tab: "Combat".into(),
+                at: Instant::now(),
+                count: Count::untold(1),
+                is_told,
+            });
+            client
+        };
+        scanner.clients.insert("Jane Example".into(), read(true));
+        scanner.check_all(&tracker);
+        assert!(is_untold(&scanner));
+        scanner.clients.insert("Mia Hart".into(), read(true));
+        scanner.check_all(&tracker);
+        assert!(!is_untold(&scanner));
     }
 
     #[test]

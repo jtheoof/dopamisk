@@ -10,11 +10,13 @@
 //! - `letters` reads a line of the client's text.
 //! - `rows` knows where the names are, and the ships.
 //! - `find` tells who they are, and who of them is new.
-//! - `nothing` isn't about who: it tells the count that a list is empty.
+//! - `nothing` isn't about who: it tells the count that a list is empty. Nor
+//!   is `rats`, which tells it how many of a list are rats.
 
 mod find;
 pub mod letters;
 pub mod nothing;
+pub mod rats;
 pub mod rows;
 
 use std::collections::{HashMap, HashSet};
@@ -47,10 +49,8 @@ const WAITING: usize = 24;
 const PAST: Duration = Duration::from_secs(20);
 /// How long to say that EVE didn't answer.
 const SILENCE: Duration = Duration::from_secs(5 * 60);
-/// Rows read in one picture, from the top: the nearest, as the overview is
-/// usually sorted. A row of it takes ten times one of Local.
+/// Names read in one picture of Local, from the top.
 const MOST_LOCAL: usize = 60;
-const MOST_GRID: usize = 12;
 
 /// How it's known that it's them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +93,9 @@ pub struct Told {
     pub count: u32,
     /// ...and in words: "3 hostiles", "2 entries on Combat".
     pub what: String,
+    /// Who they are is to be looked up. Without, only what was read is said,
+    /// and nobody is asked.
+    pub names: bool,
     /// What the player asked to be told, a sentence each.
     pub because: Vec<String>,
     /// Others were there already: it's still the same threat.
@@ -144,6 +147,8 @@ pub struct Report {
     pub ships: Vec<u32>,
     /// How many more pilots there are, those of `ships` included.
     pub others: u32,
+    /// How many rats there are as well.
+    pub rats: u32,
     /// Nothing comes after it.
     pub is_last: bool,
 }
@@ -211,6 +216,10 @@ impl Troubles {
 
 /// Where the news goes. Nobody is asked about while nobody listens.
 static LISTENER: Mutex<Option<UnboundedSender<News>>> = Mutex::new(None);
+/// Held by each test that listens or has the scanner alert: there's one
+/// listener for all.
+#[cfg(test)]
+pub static ONE_TEST: Mutex<()> = Mutex::new(());
 /// The listener can show cards.
 static CARDS: AtomicBool = AtomicBool::new(false);
 /// My characters, in lowercase. Nobody is asked about before they're known.
@@ -397,8 +406,9 @@ struct Read {
     pilots: Vec<rows::Flying>,
     /// Hostiles, or entries, that couldn't be read or were too many to.
     unread: u32,
-    /// Entries that aren't pilots.
+    /// Entries that aren't pilots, and those of them that are rats.
     others: u32,
+    rats: u32,
     trouble: Option<Trouble>,
 }
 
@@ -423,10 +433,10 @@ fn read(look: &Look, fonts: &Fonts) -> Read {
             }
         }
         Watch::Grid => {
-            let some = &all[..all.len().min(MOST_GRID)];
-            for entry in rows::on_grid(picture, some, &fonts.grid, eve_data::types()) {
+            for entry in rows::on_grid(picture, all, &fonts.grid, eve_data::types()) {
                 match entry {
                     Entry::Pilot(flying) => read.pilots.push(flying),
+                    Entry::Rat => (read.others, read.rats) = (read.others + 1, read.rats + 1),
                     Entry::Other => read.others += 1,
                     Entry::Unread => {}
                 }
@@ -468,7 +478,7 @@ fn run(looks: &Receiver<Look>, shared: &Shared) {
         let done = catch_unwind(AssertUnwindSafe(|| match &fonts {
             Some(fonts) => {
                 // Not once it was turned off.
-                let wanted = |watch| shared.names(watch);
+                let wanted = |watch| shared.reads(watch);
                 new.retain(|l| wanted(l.told.watch) && l.at.elapsed() < PAST);
                 finder.only(wanted);
                 match new.is_empty() {
@@ -548,6 +558,7 @@ mod tests {
             time: 100,
             count: 2,
             what: "2 hostiles".into(),
+            names: true,
             because: Vec::new(),
             grows: false,
             held_back: false,
@@ -639,6 +650,7 @@ mod tests {
 
     #[test]
     fn a_slow_answer_tells_of_an_alert_once() {
+        let _one = lock(&ONE_TEST);
         let mut reports = listen();
         let mut next = || match reports.try_recv().ok()? {
             News::Found(report) => Some(report),
