@@ -13,13 +13,14 @@ use super::choose::{self, Channel, Choice, Group, Own};
 use super::layout::Layout;
 use super::marshal::{self, canon, Canon, Node};
 use super::merge;
+use crate::eve_login;
 
 /// What a scan found: the settings layout, character names, and which
 /// characters and accounts have settings files.
 #[derive(Debug, Clone)]
 pub struct Scan {
     pub layout: Layout,
-    /// Character ID -> name, from the game logs.
+    /// Character ID -> name, from the game logs, else from the logins.
     pub names: BTreeMap<u64, String>,
     /// Characters with a `core_char_` file in any profile, in order found.
     pub characters: Vec<u64>,
@@ -30,14 +31,25 @@ pub struct Scan {
 
 impl Scan {
     pub fn new(layout: Layout) -> Scan {
-        let names = layout.names();
+        Scan::with_logins(layout, eve_login::names)
+    }
+
+    /// `logins` is only asked when no log names one with settings: the
+    /// keyring may take its time.
+    fn with_logins(layout: Layout, logins: impl FnOnce() -> Vec<(u64, String)>) -> Scan {
+        let mut names = layout.names();
         let mut seen = HashSet::new();
-        let characters = layout
+        let characters: Vec<u64> = layout
             .files("core_char_")
             .into_iter()
             .map(|(id, _)| id)
             .filter(|id| seen.insert(*id))
             .collect();
+        if characters.iter().any(|id| !names.contains_key(id)) {
+            for (id, name) in logins() {
+                names.entry(id).or_insert(name);
+            }
+        }
         let user_files = layout.files("core_user_");
         let profiles = layout.profiles();
         Scan {
@@ -1147,6 +1159,27 @@ mod tests {
             scan: Scan::new(layout),
             accounts,
         }
+    }
+
+    #[test]
+    fn a_login_names_who_no_log_does() {
+        let fx = fixture("logins");
+        let (layout, logs) = (fx.scan.layout.clone(), fx.scan.layout.logs.clone());
+        let logins = || vec![(2, "Alt Before".to_string()), (3, "Alt Two".to_string())];
+        // Nobody asks the keyring for nothing.
+        let scan = Scan::with_logins(layout.clone(), || panic!("all have a name"));
+        assert_eq!(scan.id_of("Alt Two"), Some(3));
+
+        std::fs::remove_file(logs.join("20261127_200000_3.txt")).unwrap();
+        std::fs::remove_file(logs.join("20261127_200000_4.txt")).unwrap();
+        let scan = Scan::with_logins(layout, logins);
+        assert_eq!(scan.id_of("alt two"), Some(3));
+        // Renamed since the login: the log is right.
+        assert_eq!(scan.id_of("Alt One"), Some(2));
+        assert_eq!(scan.id_of("Alt Before"), None);
+        // Nothing names the last one.
+        assert_eq!(scan.id_of("Loner"), None);
+        assert_eq!(scan.name(4), "4");
     }
 
     fn slot(data: &[u8]) -> Node {

@@ -521,6 +521,7 @@ impl Render for EveSettingsView {
                 who,
                 |o| choice.as_ref().is_none_or(|c| c.listed.contains(&o.id)),
                 None,
+                &[],
                 &files,
                 &picked,
                 false,

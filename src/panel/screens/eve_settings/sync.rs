@@ -674,19 +674,6 @@ impl SyncPage {
                 Tone::Normal,
             ));
         }
-        // The picker only has those with settings.
-        let without: Vec<&str> = targets
-            .iter()
-            .filter(|t| !t.enabled)
-            .map(|t| &*t.name)
-            .collect();
-        if !without.is_empty() {
-            let say = format!(
-                "No settings yet, so nothing is copied to: {}. Log in with them once.",
-                without.join(", ")
-            );
-            sec = sec.child(Note::new(say, Tone::Secondary));
-        }
         // In the picker's order.
         let ticked: Vec<&str> = targets
             .iter()
@@ -773,14 +760,14 @@ impl SyncPage {
                 Some("No main character: tick Main on one in Settings > Characters.".to_string())
             }
             Some(main) => (source.is_none() && self.files.read(cx).loaded())
-                .then(|| format!("{main}, the main, has no settings yet: log in once.")),
+                .then(|| format!("No settings found for {main}, the main: log in with it once.")),
         };
         // Those there's a choice of, and whether they're ticked.
-        let targets: Vec<(String, bool)> = (tab.scan().into_iter())
+        let (found, unfound): (Vec<_>, Vec<_>) = (tab.scan().into_iter())
             .flat_map(|scan| model::targets(&config, scan))
-            .filter(|t| t.enabled)
-            .map(|t| (t.name, t.ticked))
-            .collect();
+            .partition(|t| t.enabled);
+        let targets: Vec<(String, bool)> = found.into_iter().map(|t| (t.name, t.ticked)).collect();
+        let unfound: Vec<String> = unfound.into_iter().map(|t| t.name).collect();
         let targets = std::rc::Rc::new(targets);
         let target = |o: &files::Owner| {
             let mut all = targets.iter();
@@ -797,6 +784,7 @@ impl SyncPage {
             Who::Character,
             |o| is_main(o) || target(o).is_some(),
             source,
+            &unfound,
             &self.files,
             &ticked,
             true,

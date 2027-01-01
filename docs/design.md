@@ -767,7 +767,9 @@ main's name is in `primary`, but in `text` on a lit row and `text-strong` on
 the picked one, with a filled crown after it, 14 px in `primary`, whose
 tooltip is "Main"; a long name is cut off before it. Where the others are
 ticked to be copied to, as in Sync, the crown is in place of the main's
-checkbox and its tooltip has the account and profile too. Characters are on a card
+checkbox and its tooltip has the account and profile too. In Sync, those whose
+settings weren't found are last, on no card: an empty checkbox, the name and
+"No settings found" in `text-disabled-label`. Characters are on a card
 for each account, `surface-raised` with a 3 px edge at its left, `primary` on
 the card of the one picked and `border-control` on the others, and the
 account's name at its bottom right, at detail size. "No account" is last, with

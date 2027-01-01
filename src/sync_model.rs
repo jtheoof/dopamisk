@@ -293,8 +293,16 @@ enum DoneKind {
     /// The clients running, and the files as they were before Detect.
     DetectReady(usize, Snapshot),
     Detected(Result<Detected, String>),
-    AutoSynced(Result<(String, Option<Applied>), String>),
+    AutoSynced(Result<Synced, String>),
     Later(Vec<(Later, later::Outcome)>),
+}
+
+/// What sync after stop did.
+struct Synced {
+    summary: String,
+    applied: Option<Applied>,
+    /// See [`left_out`].
+    left_out: Vec<String>,
 }
 
 impl SyncTab {
@@ -589,7 +597,7 @@ pub fn target_names(config: &Config) -> impl Iterator<Item = &String> {
 /// A character settings can go to.
 pub struct Target {
     pub name: String,
-    /// It has settings, so it can be ticked.
+    /// Its settings were found, so it can be ticked.
     pub enabled: bool,
     pub ticked: bool,
 }
@@ -604,6 +612,26 @@ pub fn targets(config: &Config, scan: &Scan) -> Vec<Target> {
         }
     });
     all.collect()
+}
+
+/// Those ticked whose settings can't be found: no file is known to be theirs,
+/// as they never logged in here, or nothing tells their ID.
+fn left_out(config: &Config, scan: &Scan) -> Vec<String> {
+    target_names(config)
+        .filter(|n| !config.sync.skips(n) && scan.id_of(n).is_none())
+        .cloned()
+        .collect()
+}
+
+/// After what a sync did. Empty if nobody was left out.
+fn left_out_note(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        _ => format!(
+            " Left out, as no settings were found: {}.",
+            names.join(", ")
+        ),
+    }
 }
 
 /// The From line after the main's name: its account and profile.
@@ -681,21 +709,26 @@ fn build_plan(
         None => return Err("not scanned yet".into()),
     };
     let main = main_of(config).ok_or("Tick Main on a character in Settings > Characters first.")?;
-    let source = scan.id_of(main).ok_or_else(|| {
-        format!("No settings for {main} yet (no game log names it); log in with it once.")
-    })?;
+    let source = scan
+        .id_of(main)
+        .ok_or_else(|| format!("No settings found for {main}: log in with it once."))?;
     let targets: Vec<u64> = target_names(config)
         .filter(|n| !config.sync.skips(n))
         .filter_map(|n| scan.id_of(n))
         .collect();
+    let left_out = left_out(config, scan);
     if targets.is_empty() {
-        return Err("No character with settings is ticked.".into());
+        let note = left_out_note(&left_out);
+        return Err(format!("No character with settings is ticked.{note}"));
     }
     let options = config.sync.options();
     if !options.copies_characters() && !options.copies_accounts() {
         return Err("Nothing is ticked under What.".into());
     }
-    sync::plan(scan, accounts, source, &targets, options)
+    let mut plan = sync::plan(scan, accounts, source, &targets, options)?;
+    let skips = left_out.iter();
+    (plan.skips).extend(skips.map(|n| format!("{n}: no settings found (log in once)")));
+    Ok(plan)
 }
 
 /// Whose overview Sync copies, and to whom.
@@ -1219,7 +1252,9 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
         }
         DoneKind::Applied(result) => match result {
             Ok(applied) => {
-                s.result = Some(Ok(applied_summary(&applied)));
+                let left_out = s.scan().map(|scan| left_out(config, scan));
+                let note = left_out_note(&left_out.unwrap_or_default());
+                s.result = Some(Ok(applied_summary(&applied) + &note));
                 s.applied = Some(applied);
                 rescan = true;
             }
@@ -1318,12 +1353,6 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
             s.auto = AutoSync::Idle;
             // Rescan even when it failed, as the tab did before.
             rescan = true;
-            let result = result.map(|(summary, applied)| {
-                if applied.is_some() {
-                    s.applied = applied;
-                }
-                summary
-            });
             finish_after_stop(s, result);
         }
         DoneKind::Later(went) => {
@@ -1486,42 +1515,56 @@ fn step_after_stop(config: &Config, s: &mut SyncTab) -> Effect {
 }
 
 /// Scan, plan and apply with the saved choices: the job of sync after
-/// stop. The summary, and what was applied if anything.
-fn sync_after_stop(
-    config: &Config,
-    accounts: &Accounts,
-) -> Result<(String, Option<Applied>), String> {
+/// stop.
+fn sync_after_stop(config: &Config, accounts: &Accounts) -> Result<Synced, String> {
     let scan = Some(Layout::discover(config.eve_settings_dir.as_deref()).map(Scan::new));
     let plan = build_plan(config, &scan, accounts)?;
-    if plan.is_empty() {
-        return Ok((NOTHING_TO_COPY.to_string(), None));
-    }
     let Some(Ok(scan)) = scan else {
         return Err("EVE settings not found.".into());
     };
+    let left_out = left_out(config, &scan);
+    if plan.is_empty() {
+        return Ok(Synced {
+            summary: NOTHING_TO_COPY.to_string(),
+            applied: None,
+            left_out,
+        });
+    }
     let applied = sync::apply(
         &plan.staged,
         &scan.layout.root,
         "sync after Stop EVE Clients",
         &store(config),
     )?;
-    Ok((applied_summary(&applied), Some(applied)))
+    Ok(Synced {
+        summary: applied_summary(&applied),
+        applied: Some(applied),
+        left_out,
+    })
 }
 
 /// Show what sync after stop did here, in the log, and as a desktop
 /// notification (Linux, best effort: the panel may be closed to the tray).
-fn finish_after_stop(s: &mut SyncTab, result: Result<String, String>) {
+fn finish_after_stop(s: &mut SyncTab, result: Result<Synced, String>) {
+    // The notification stays short; the details (backup folder) are in
+    // the Sync tab and the log.
+    let (body, result) = match result {
+        Ok(synced) => {
+            let did = match synced.applied {
+                Some(_) => "EVE settings have been synced.",
+                None => "Nothing to sync.",
+            };
+            let note = left_out_note(&synced.left_out);
+            // One that wrote nothing leaves the last one to undo.
+            s.applied = synced.applied.or(s.applied.take());
+            (format!("{did}{note}"), Ok(synced.summary + &note))
+        }
+        Err(e) => (format!("EVE settings were not synced: {e}"), Err(e)),
+    };
     match &result {
         Ok(m) => println!("Sync after stop: {m}"),
         Err(e) => eprintln!("Sync after stop failed: {e}"),
     }
-    // The notification stays short; the details (backup folder) are in
-    // the Sync tab and the log.
-    let body = match &result {
-        Ok(m) if m == NOTHING_TO_COPY => "Nothing to sync.".to_string(),
-        Ok(_) => "EVE settings have been synced.".to_string(),
-        Err(e) => format!("EVE settings were not synced: {e}"),
-    };
     crate::notify::send("Dopamisk", &body, crate::notify::Urgency::Normal);
     s.result = Some(
         result
@@ -1803,6 +1846,54 @@ mod tests {
                 _ => panic!("neither found nor cancelled"),
             }
         }
+    }
+
+    #[test]
+    fn a_sync_says_who_it_left_out() {
+        use crate::eve_settings::marshal;
+        let tmp = crate::test_dir::TestDir::new();
+        let root = tmp.join("steamuser/AppData/Local/CCP/EVE/c_ccp_eve_tq_tranquility");
+        let logs = tmp.join("steamuser/Documents/EVE/logs/Gamelogs");
+        std::fs::create_dir_all(root.join("settings_Default")).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        for (id, name) in [(1, "Ana Prime"), (2, "Bo Second")] {
+            let file = root.join(format!("settings_Default/core_char_{id}.dat"));
+            std::fs::write(file, marshal::dump(&marshal::Node::Dict(Vec::new()))).unwrap();
+            let log = logs.join(format!("20261127_200000_{id}.txt"));
+            std::fs::write(log, format!("  Listener: {name}\r\n")).unwrap();
+        }
+        let (mut config, mut s) = tab();
+        config.characters = ["Ana Prime", "Bo Second", "Cy Third", "Di Fourth"]
+            .map(String::from)
+            .to_vec();
+        config.main_character = Some("Ana Prime".into());
+        // Not ticked: nobody misses it.
+        config.sync.skip = vec!["di fourth".into()];
+        config.sync.leave_out = Group::ACCOUNT.to_vec();
+        let scan = Scan::new(Layout::discover(Some(&root)).unwrap());
+        let all = targets(&config, &scan);
+        assert_eq!(all.iter().filter(|t| t.enabled).count(), 1);
+        assert_eq!(left_out(&config, &scan), ["Cy Third"]);
+
+        let scan = Some(Ok(scan));
+        let plan = build_plan(&config, &scan, &Accounts::default()).unwrap();
+        assert_eq!(plan.skips, ["Cy Third: no settings found (log in once)"]);
+        config.sync.skip.push("Bo Second".into());
+        let none = build_plan(&config, &scan, &Accounts::default()).unwrap_err();
+        assert!(
+            none.ends_with("no settings were found: Cy Third."),
+            "{none}"
+        );
+
+        let synced = Synced {
+            summary: "Done.".into(),
+            applied: None,
+            left_out: vec!["Cy Third".into()],
+        };
+        let _ = finish(&config, &mut s, Done(DoneKind::AutoSynced(Ok(synced))));
+        let says = s.result.unwrap().unwrap();
+        let want = "Sync after stop: Done. Left out, as no settings were found: Cy Third.";
+        assert_eq!(says, want);
     }
 
     #[test]

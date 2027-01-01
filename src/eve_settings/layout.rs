@@ -13,13 +13,18 @@
 //!
 //! The profiles live in `.../CCP/EVE/<install>_tq_tranquility/`, under
 //! `%LOCALAPPDATA%` on Windows and in the Proton prefix
-//! (`compatdata/8500`) on Linux. Character names come from the game logs.
+//! (`compatdata/8500`) on Linux. Character names come from the game logs,
+//! and from the logins (see `sync::Scan`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub const DEFAULT_PROFILE: &str = "Default";
+
+/// Where Rift moves game logs older than about a week, in their folder.
+const MOVED_LOGS: &str = "old";
 
 /// Whether `profile` is the Default profile (empty, or "default" in any
 /// case).
@@ -240,23 +245,29 @@ impl Layout {
     }
 
     /// Character ID -> name, from the `Listener:` line of each game log
-    /// (`<date>_<time>_<characterID>.txt`). The newest log wins.
+    /// (`<date>_<time>_<characterID>.txt`). The newest log wins, and those
+    /// that were moved away only name who has no other.
     pub fn names(&self) -> BTreeMap<u64, String> {
-        let mut logs: Vec<(String, u64)> = std::fs::read_dir(&self.logs)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let name = e.file_name().to_str()?.to_string();
-                let id = log_character_id(&name)?;
-                Some((name, id))
-            })
-            .collect();
-        logs.sort();
         let mut names = BTreeMap::new();
-        for (file, id) in logs {
-            if let Some(name) = listener(&self.logs.join(file)) {
-                names.insert(id, name);
+        for dir in [self.logs.clone(), self.logs.join(MOVED_LOGS)] {
+            let logs: BTreeSet<(String, u64)> = std::fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let name = e.file_name().to_str()?.to_string();
+                    let id = log_character_id(&name)?;
+                    Some((name, id))
+                })
+                .collect();
+            // There can be many hundreds: an older one is only read if those
+            // after it name nobody.
+            for (file, id) in logs.into_iter().rev() {
+                if let Entry::Vacant(unnamed) = names.entry(id) {
+                    if let Some(name) = listener(&dir.join(file)) {
+                        unnamed.insert(name);
+                    }
+                }
             }
         }
         names
@@ -480,6 +491,29 @@ mod tests {
         let names: Vec<&str> = seen.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["Ana Prime", "Bo Second"]);
         assert_eq!(seen[0].at, now - Duration::from_secs(day));
+    }
+
+    #[test]
+    fn logs_moved_away_name_who_has_no_other() {
+        let root = crate::test_dir::TestDir::new();
+        let logs = root.join("Gamelogs");
+        std::fs::create_dir_all(logs.join(MOVED_LOGS)).unwrap();
+        let write = |file: &str, name: &str| {
+            std::fs::write(logs.join(file), format!("  Listener: {name}\r\n")).unwrap();
+        };
+        write("20261228_100000_91.txt", "Ana Before");
+        write("20261229_100000_91.txt", "Ana Prime");
+        // Just begun: nothing is in it yet.
+        std::fs::write(logs.join("20261230_100000_91.txt"), b"\0\0").unwrap();
+        write("old/20261101_100000_91.txt", "Ana Old");
+        write("old/20261101_100000_92.txt", "Bo Before");
+        write("old/20261115_100000_92.txt", "Bo Second");
+        let layout = Layout {
+            root: root.to_path_buf(),
+            logs: logs.clone(),
+        };
+        let names = [(91, "Ana Prime".into()), (92, "Bo Second".into())];
+        assert_eq!(layout.names(), BTreeMap::from(names));
     }
 
     #[test]
