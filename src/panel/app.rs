@@ -32,6 +32,7 @@ use super::standings::Standings;
 use super::store::Store;
 use super::structures::Structures;
 use super::tackled::Tackled;
+use super::timers::Timers;
 use super::waypoints::Waypoints;
 use super::windows::{Feature, FeatureId, Own, Owned};
 use super::{kit, layer, motion, theme};
@@ -196,6 +197,7 @@ impl Panel {
             projects: Projects::new(&logins, cx),
             contracts: Contracts::new(&logins, cx),
             structures: Structures::new(&logins, cx),
+            timers: Timers::new(cx),
             waypoints,
             places: Places::new(&logins, &lineup, cx),
             pilots,

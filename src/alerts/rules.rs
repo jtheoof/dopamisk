@@ -7,6 +7,7 @@ use crate::eve_notifications::kinds::{self, Group, Pick};
 use crate::local_scan::Watch;
 use crate::notifications::reason;
 use crate::notify::Urgency;
+pub use crate::sovereignty::timer::TimerEvent;
 use crate::tackled::Tackled;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -439,6 +440,7 @@ pub enum Cause {
     Game(Happening),
     Threat(Watch),
     Mining(MiningEvent),
+    Sovereignty(TimerEvent),
 }
 
 impl Cause {
@@ -449,6 +451,7 @@ impl Cause {
             Cause::Game(what) => toml::Value::try_from(what),
             Cause::Threat(what) => toml::Value::try_from(what),
             Cause::Mining(what) => toml::Value::try_from(what),
+            Cause::Sovereignty(what) => toml::Value::try_from(what),
         };
         let value = value.ok();
         value
@@ -469,6 +472,7 @@ impl Cause {
             Cause::Mining(MiningEvent::Every) => "Minutes of Mining",
             Cause::Mining(MiningEvent::CrystalDestroyed) => "Crystal Destroyed",
             Cause::Mining(MiningEvent::AsteroidDepleted) => "Asteroid Depleted",
+            Cause::Sovereignty(what) => what.label(),
         }
     }
 }
@@ -493,6 +497,10 @@ impl When {
             When::Mining(m) => {
                 let all = MiningEvent::ALL.into_iter().filter(|e| m.of.contains(e));
                 all.map(Cause::Mining).collect()
+            }
+            When::Sovereignty(s) => {
+                let all = TimerEvent::ALL.into_iter().filter(|e| s.of.contains(e));
+                all.map(Cause::Sovereignty).collect()
             }
             When::Intel(_) | When::Watchers(_) | When::Chat(_) | When::Eve(_) => Vec::new(),
         };
@@ -634,6 +642,8 @@ pub enum When {
     Eve(Eve),
     /// Something happens to one of my characters who mines.
     Mining(Mining),
+    /// The timer of a Sovereignty Hub, of any alliance.
+    Sovereignty(Sovereignty),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -719,6 +729,124 @@ impl Mining {
             MiningEvent::AsteroidDepleted => "an asteroid is depleted".into(),
         });
         words.collect()
+    }
+}
+
+/// Where timers matter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Area {
+    #[default]
+    Near,
+    Regions,
+    /// Those the map has open.
+    OnTheMap,
+    Anywhere,
+}
+
+impl Area {
+    pub const ALL: [Area; 4] = [Area::Near, Area::Regions, Area::OnTheMap, Area::Anywhere];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Area::Near => "Near a Character or System",
+            Area::Regions => "Regions",
+            Area::OnTheMap => "Regions Open on the Map",
+            Area::Anywhere => "All of New Eden",
+        }
+    }
+}
+
+/// Any of `of` happens to a timer there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sovereignty {
+    pub of: Vec<TimerEvent>,
+    /// How long before the start.
+    pub minutes: u32,
+    #[serde(rename = "where")]
+    pub area: Area,
+    /// The same as for intel, for [`Area::Near`].
+    pub near: Near,
+    pub from: u32,
+    pub to: u32,
+    /// By name, for [`Area::Regions`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<String>,
+    /// Only what these defend, by name. None: whoever does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alliances: Vec<String>,
+}
+
+impl Default for Sovereignty {
+    fn default() -> Self {
+        Sovereignty {
+            of: Vec::new(),
+            minutes: 30,
+            area: Area::Near,
+            near: Near::AnyCharacter,
+            from: 0,
+            to: 10,
+            regions: Vec::new(),
+            alliances: Vec::new(),
+        }
+    }
+}
+
+impl Sovereignty {
+    /// A timer isn't there for much longer before its start.
+    pub const MINUTES: RangeInclusive<u32> = 1..=1440;
+
+    // The file may say anything.
+
+    pub fn minutes(&self) -> u32 {
+        within(Self::MINUTES, self.minutes)
+    }
+
+    /// Where it's about, as for intel.
+    pub fn as_intel(&self) -> Intel {
+        Intel {
+            near: self.near.clone(),
+            from: self.from,
+            to: self.to,
+            ..Intel::default()
+        }
+    }
+
+    fn place_problem(&self) -> Option<&'static str> {
+        match self.area {
+            Area::Near => self.as_intel().place_problem(),
+            Area::Regions if self.regions.is_empty() => Some("Choose a region."),
+            Area::Regions | Area::OnTheMap | Area::Anywhere => None,
+        }
+    }
+
+    fn words(&self) -> String {
+        let place = match self.area {
+            Area::Near => self.as_intel().place_words(),
+            Area::Regions if self.regions.is_empty() => "in …".into(),
+            Area::Regions => format!("in {}", any_of(&self.regions)),
+            Area::OnTheMap => "in a region open on the map".into(),
+            Area::Anywhere => "anywhere in New Eden".into(),
+        };
+        let whose = match &self.alliances[..] {
+            [] => String::new(),
+            names => format!(" of {}", any_of(names)),
+        };
+        let words = TimerEvent::ALL.into_iter().filter(|e| self.of.contains(e));
+        let words: Vec<String> = words
+            .map(|event| match event {
+                TimerEvent::New => "is new".into(),
+                TimerEvent::BeforeStart => format!("starts in {}", duration(self.minutes() * 60)),
+                TimerEvent::NearlyDecided => "is nearly decided".into(),
+                TimerEvent::Over => "is over".into(),
+            })
+            .collect();
+        let what = match &words[..] {
+            [] => "…".into(),
+            words => any_of(words),
+        };
+        format!("a sovereignty timer{whose} {place} {what}")
     }
 }
 
@@ -1322,6 +1450,7 @@ impl When {
             When::Threat(t) if t.happens.of.is_empty() => 0,
             When::Eve(_) => 3600,
             When::Mining(_) => 0,
+            When::Sovereignty(_) => 600,
             _ => a_minute(),
         }
     }
@@ -1362,6 +1491,8 @@ impl When {
             When::Eve(_) => None,
             When::Mining(m) if m.of.is_empty() => Some("Choose what happens."),
             When::Mining(_) => None,
+            When::Sovereignty(s) if s.of.is_empty() => Some("Choose what happens."),
+            When::Sovereignty(s) => s.place_problem(),
         }
     }
 
@@ -1442,6 +1573,7 @@ impl When {
             When::Game(g) => format!("When {}", g.words()),
             When::Mining(m) if m.of.is_empty() => "When …".into(),
             When::Mining(m) => format!("When {}", any_of(&m.words())),
+            When::Sovereignty(s) => format!("When {}", s.words()),
             When::Threat(t) => {
                 let new = match t.no_rats {
                     true => "something new, other than rats, is on the overview",

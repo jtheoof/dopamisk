@@ -8,6 +8,7 @@ mod characters;
 mod contracts;
 mod display;
 mod eve_settings;
+mod fight;
 mod find_characters;
 mod group;
 mod intel;
@@ -66,6 +67,7 @@ use super::standings::Standings;
 use super::store::Store;
 use super::structures::Structures;
 use super::tackled::Tackled;
+use super::timers::Timers;
 use super::waypoints::Waypoints;
 use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
@@ -273,6 +275,8 @@ pub struct Shared {
     pub contracts: Entity<Contracts>,
     /// The structures of the systems that were looked at.
     pub structures: Entity<Structures>,
+    /// The timers of Sovereignty Hubs.
+    pub timers: Entity<Timers>,
     /// Setting destinations in the game.
     pub waypoints: Entity<Waypoints>,
     /// The places of my characters, by system.

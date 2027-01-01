@@ -88,7 +88,7 @@ pub struct Pilot {
 }
 
 /// Whose ID it is, as ESI's `universe/names` has it.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Named {
     pub id: u64,
     pub name: String,
@@ -608,10 +608,23 @@ impl Api {
         &self,
         character: u64,
         path: &str,
-        token: impl FnMut(bool) -> Result<Token, E>,
+        mut token: impl FnMut(bool) -> Result<Token, E>,
     ) -> Result<T, E> {
+        let token = |again| token(again).map(Some);
         self.told(character, path, token, |kept| kept.body.clone())
             .and_then(|body| Ok(read(&body)?))
+    }
+
+    /// Ask what anybody may, again and again: what didn't change isn't sent
+    /// again. Also until when it counts: before that the same is given
+    /// without asking.
+    pub fn watch<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+    ) -> Result<(T, Instant), Silent> {
+        let token = |_| Ok::<_, Silent>(None);
+        let (body, until) = self.told(0, path, token, |k| (k.body.clone(), k.until))?;
+        Ok((read(&body)?, until))
     }
 
     /// The same, of a list that comes in pages: all of them.
@@ -627,6 +640,7 @@ impl Api {
         T: serde::de::DeserializeOwned + Send,
         E: From<Silent> + Send,
     {
+        let token = |again| token(again).map(Some);
         let page = |n: &u32| -> Result<Page<T>, E> {
             let path = format!("{path}?page={n}");
             let kept = self.told(character, &path, &token, |k| {
@@ -678,12 +692,12 @@ impl Api {
     }
 
     /// What `character` was told about `path`, after asking if that doesn't
-    /// count any more.
+    /// count any more. 0, who has no token: what anybody may ask.
     fn told<R, E: From<Silent>>(
         &self,
         character: u64,
         path: &str,
-        mut token: impl FnMut(bool) -> Result<Token, E>,
+        mut token: impl FnMut(bool) -> Result<Option<Token>, E>,
         take: impl FnOnce(&Kept) -> R,
     ) -> Result<R, E> {
         let question = {
@@ -715,14 +729,16 @@ impl Api {
         character: u64,
         path: &str,
         told: &mut Told,
-        token: &mut impl FnMut(bool) -> Result<Token, E>,
+        token: &mut impl FnMut(bool) -> Result<Option<Token>, E>,
     ) -> Result<(), E> {
         for again in [false, true] {
             let token = token(again)?;
             let Told { kept, failed } = &mut *told;
             let mut request = (self.careful.get(format!("{}/{path}", self.esi)))
-                .header("X-Compatibility-Date", ESI_DATE)
-                .bearer_auth(token.reveal());
+                .header("X-Compatibility-Date", ESI_DATE);
+            if let Some(token) = &token {
+                request = request.bearer_auth(token.reveal());
+            }
             let etag = kept.as_ref().and_then(|k| k.etag.as_ref());
             if let Some(etag) = etag {
                 request = request.header("If-None-Match", etag);
@@ -756,7 +772,7 @@ impl Api {
                         until,
                     });
                 }
-                (401, _) if !again => continue,
+                (401, _) if !again && token.is_some() => continue,
                 (403, _) => {
                     *failed = Some((Instant::now(), Silent::Forbidden));
                     return Err(Silent::Forbidden.into());
@@ -767,7 +783,10 @@ impl Api {
                     return Err(Silent::Nothing.into());
                 }
                 (status, _) => {
-                    refused(status);
+                    match token {
+                        Some(_) => refused(status),
+                        None => eprintln!("ESI answered {status} about {path}"),
+                    }
                     return Err(Silent::NoAnswer.into());
                 }
             }
@@ -1337,6 +1356,56 @@ mod tests {
         assert_eq!(ask(&api, 7, "corporations/98000001/projects"), no_answer);
         assert!(api.quiet_for().is_some());
         assert_eq!(ask(&api, 7, "characters/7/notifications"), no_answer);
+    }
+
+    /// An ESI whose answer has an ETag and counts for no time at all: 200 once,
+    /// then 304 to who has it, then an error. What it was asked, in order.
+    fn tagged_server() -> (String, Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let requests = asked.clone();
+        std::thread::spawn(move || {
+            for (i, stream) in server.incoming().enumerate() {
+                let mut stream = BufReader::new(stream.unwrap());
+                let lines = stream.by_ref().lines().map_while(Result::ok);
+                let head: Vec<String> = lines.take_while(|l| !l.is_empty()).collect();
+                let head = head.join("\n").to_lowercase();
+                let (status, body) = match i {
+                    0 => ("200 OK", "[1,2]"),
+                    1 if head.contains("if-none-match: \"a1\"") => ("304 Not Modified", ""),
+                    _ => ("500 No", "{}"),
+                };
+                requests.lock().unwrap().push(head);
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nETag: \"a1\"\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.get_mut().write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        (address, asked)
+    }
+
+    #[test]
+    fn what_anybody_may_ask_is_sent_again_only_if_it_changed() {
+        let (esi, asked) = tagged_server();
+        let api = Api::of(&esi);
+        let ask = || {
+            api.watch::<Vec<u8>>("sovereignty/campaigns")
+                .map(|(a, _)| a)
+        };
+        assert_eq!(ask(), Ok(vec![1, 2]));
+        assert_eq!(ask(), Ok(vec![1, 2]));
+        // An error isn't the last answer again.
+        assert_eq!(ask(), Err(Silent::NoAnswer));
+        // Nor is it asked again at once.
+        assert_eq!(ask(), Err(Silent::NoAnswer));
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 3);
+        assert!(!asked.iter().any(|head| head.contains("authorization")));
     }
 
     #[test]

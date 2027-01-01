@@ -568,6 +568,8 @@ pub enum IntelKind {
     /// Local, the overview, and what happens to my characters.
     Threats,
     EveNotifications,
+    /// Alerts about sovereignty timers.
+    Sovereignty,
     Dopamisk,
     /// Wormholes that the player's characters found.
     OwnFinds,

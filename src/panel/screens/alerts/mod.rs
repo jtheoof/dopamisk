@@ -6,6 +6,7 @@
 //! `view` lists the rules, `editor` is the form for one, step by step if
 //! it's new, and `draft` what the form holds, without widgets.
 
+mod contested;
 pub mod details;
 mod draft;
 mod editor;
@@ -34,6 +35,7 @@ use self::on_screen::OnScreen;
 use self::popup::Popups;
 use super::{Screen, Shared};
 use crate::alerts::docked::docked;
+use crate::alerts::engine::sovereignty::Around;
 use crate::alerts::engine::{self, Alert, Cleared, Engine};
 use crate::alerts::game_log::{Event, Happened};
 use crate::alerts::rules::{AlertSettings, Cue, MiningEvent, OrOff, Rule, Sound, When};
@@ -64,6 +66,7 @@ use crate::panel::kit::icons;
 use crate::panel::layer;
 use crate::panel::screens::sound_picker::Picked;
 use crate::panel::theme::size;
+use crate::panel::timers::{Looked, Viewer};
 use crate::panel_bridge::UiRequest;
 use crate::standings::Standings;
 use crate::tackled::settings::Does;
@@ -354,8 +357,37 @@ impl Alerts {
             this.saw(saw, cx);
         })
         .detach();
+        cx.subscribe(&self.shared.timers, |this, _, looked: &Looked, cx| {
+            this.contested(looked, cx);
+        })
+        .detach();
         #[cfg(unix)]
         self.watch_sightings(cx);
+    }
+
+    /// The sovereignty timers were looked at.
+    fn contested(&mut self, looked: &Looked, cx: &mut Context<Self>) {
+        let is_contested = |r: &Rule| matches!(r.when, When::Sovereignty(_));
+        let config = self.shared.config(cx);
+        if !config.alerts.active().any(is_contested) {
+            return;
+        }
+        self.engine.positions = (*self.shared.intel.read(cx).positions).clone();
+        let timers = self.shared.timers.read(cx);
+        let around = Around {
+            names: &timers.names,
+            on_the_map: &config.map.regions,
+        };
+        let now = now();
+        let alerts = (self.engine).contested(&looked.0, timers.all(), around, now);
+        let close = timers.all().iter();
+        let close = close.filter(|t| t.is_running(now));
+        let close = close.into_iter().any(|t| self.engine.watches(t, around));
+        (self.shared.timers).update(cx, |t, cx| t.need(Viewer::Alerts, Some(close), cx));
+        for alert in &alerts {
+            self.keep(alert.note.clone(), false, cx);
+            self.alert(alert, cx);
+        }
     }
 
     /// An intel watcher saw something change. Messages has a line of it,
@@ -579,6 +611,8 @@ impl Alerts {
     fn config_changed(&mut self, cx: &mut Context<Self>) {
         let config = self.shared.config(cx);
         self.engine.set_rules(&config.alerts);
+        let is_contested = |r: &Rule| matches!(r.when, When::Sovereignty(_));
+        let contested = config.alerts.active().any(is_contested);
         let wanted = Wanted::by(
             &config.alerts,
             self.shared.mines(cx),
@@ -589,6 +623,7 @@ impl Alerts {
                 *now = wanted;
             }
         }
+        (self.shared.timers).update(cx, |t, cx| t.need_or_not(Viewer::Alerts, contested, cx));
         self.find_mine(cx);
         if self.visible {
             // One for threats may be on now.
@@ -1063,6 +1098,9 @@ impl Alerts {
             _ => None,
         };
         let note = match example {
+            _ if matches!(rule.when, When::Sovereignty(_)) => {
+                engine::sovereignty::example(rule, now())
+            }
             Some(example) => {
                 let title = format!("Example: {}", example.within_title());
                 let note = engine::eve::note(&Rc::new(example), &Standings::default(), &[]);

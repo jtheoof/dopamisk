@@ -19,6 +19,7 @@ use crate::eve_notifications::message::Message;
 use crate::eve_notifications::words::Words;
 use crate::intel::source::Source;
 use crate::intel::state::Found;
+use crate::sovereignty::timer::Told;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
@@ -50,6 +51,8 @@ pub enum Origin {
     Grid,
     /// EVE notified one of my characters of it.
     Eve,
+    /// Of a sovereignty timer, from EVE's public API.
+    Sovereignty,
     /// Dopamisk says something of itself.
     Dopamisk,
 }
@@ -94,6 +97,9 @@ pub struct Notification {
     pub website: Option<String>,
     /// How many are on grid for all that's known, without the rats.
     pub on_grid: Option<u32>,
+    /// What it says of sovereignty timers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contested: Option<Told>,
 }
 
 /// The nearest of my characters to what a notification is about, or the
@@ -133,6 +139,7 @@ impl Notification {
             }
             Origin::Chat => IntelKind::OtherChats,
             Origin::Eve => IntelKind::EveNotifications,
+            Origin::Sovereignty => IntelKind::Sovereignty,
             Origin::Dopamisk => IntelKind::Dopamisk,
             Origin::Kill => IntelKind::ZKillboard,
             Origin::Game | Origin::Local | Origin::Grid => IntelKind::Threats,
@@ -160,6 +167,7 @@ impl Notification {
             good: false,
             website: None,
             on_grid: None,
+            contested: None,
         }
     }
 

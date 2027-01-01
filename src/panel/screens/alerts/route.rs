@@ -15,7 +15,7 @@ use crate::clock::ago;
 use crate::eve_data;
 use crate::intel::positions;
 use crate::intel::state::Known;
-use crate::map::colors::age_color;
+use crate::map::colors::{age_color, CONTESTED};
 use crate::map::intel::{Age, Intel};
 use crate::notifications::Nearest;
 use crate::panel::kit::{icons, Tip as _};
@@ -62,6 +62,8 @@ pub enum Mark {
     Clear(i64),
     /// Only friends: no ring, which asks to look out.
     Friends,
+    /// Nobody was reported, but its hub is fought over or will be.
+    Contested,
 }
 
 /// What a system shows that was seen to be clear `at`, unless something was
@@ -85,6 +87,11 @@ impl Way {
 
     pub fn jumps(&self) -> usize {
         self.route.len().saturating_sub(1)
+    }
+
+    /// What it leads to.
+    pub fn end(&self) -> usize {
+        self.route[self.route.len() - 1]
     }
 
     /// How far, in short, at the right of the title: "4 jumps". In the
@@ -204,6 +211,7 @@ impl Inks {
             Mark::Intel(age, fresh, _) => Some((Rgb(age_color(age)), if fresh { 2. } else { 1. })),
             Mark::Clear(_) => Some((self.positive, 1.)),
             Mark::Friends => None,
+            Mark::Contested => Some((Rgb(CONTESTED), 2.)),
         }
     }
 
@@ -294,6 +302,7 @@ pub fn strip(
         Some(Mark::Intel(_, _, time)) => format!("{}, reported {} ago", name(i), ago(now - time)),
         Some(Mark::Clear(time)) => format!("{}, reported clear {} ago", name(i), ago(now - time)),
         Some(Mark::Friends) => format!("{}, only friends", name(i)),
+        Some(Mark::Contested) => name(i),
     };
     let end = way.route.len() - 1;
     // What it's about has its ring, also when what was said there is gone

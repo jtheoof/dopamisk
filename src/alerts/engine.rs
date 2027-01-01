@@ -9,6 +9,7 @@
 //! EVE's notifications are late by nature: see `eve`.
 
 pub mod eve;
+pub mod sovereignty;
 
 use super::game_log::{Event, Happened};
 use super::rules::{
@@ -24,6 +25,7 @@ use crate::intel::state::Found;
 use crate::intel::website::{judged, Count, Sides, Watch};
 use crate::notifications::{Nearest, Notification, Origin, Own};
 use crate::notify::Urgency;
+use crate::sovereignty::book::Change;
 use crate::standings::Standings;
 use crate::tackled::Holder;
 use std::cell::RefCell;
@@ -145,6 +147,11 @@ pub struct Engine {
     /// [`Engine::unsure`] names. Anyone else may be in space.
     pub docked: HashSet<String>,
     rests: Vec<Rest>,
+    /// The timers whose start was told of, by whose rule, ID and start.
+    warned: Vec<(Rule, u64, i64)>,
+    /// What changed about timers whose defender has no name yet, and when:
+    /// for the rules that ask for some alliances only.
+    unnamed: Vec<(Change, i64)>,
     fights: Vec<Fight>,
     /// The last messages, which may be repeated, or read again: their
     /// time, author and text.
@@ -196,6 +203,8 @@ impl Engine {
             positions: Vec::new(),
             docked: HashSet::new(),
             rests: Vec::new(),
+            warned: Vec::new(),
+            unnamed: Vec::new(),
             fights: Vec::new(),
             said: VecDeque::new(),
             kills: VecDeque::new(),

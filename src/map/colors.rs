@@ -149,6 +149,9 @@ pub fn age_color(age: Age) -> u32 {
 
 /// A wormhole's icon: nothing else on the map is violet.
 pub const WORMHOLE: u32 = 0xB79BFF;
+/// What's about a sovereignty fight that runs, on every theme: no intel is
+/// blue, nor is danger.
+pub const CONTESTED: u32 = 0x62b5f0;
 
 /// How much of that colour it has, by how long ago it was reported, in
 /// seconds: it may be gone since.
