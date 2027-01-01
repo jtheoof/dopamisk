@@ -1,4 +1,5 @@
-"""A mouse for the headless sway: clicks at each "X Y" it reads from stdin.
+"""A mouse for the headless sway: clicks at each "X Y" it reads from stdin, or
+turns the wheel up there, for "X Y TURNS".
 
 It speaks just enough Wayland for the wlr-virtual-pointer protocol.
 """
@@ -56,10 +57,17 @@ def button(down):
 
 
 for line in sys.stdin:
-    x, y = map(int, line.split())
+    x, y, *turns = map(int, line.split())
     send(5, 1, struct.pack("=IIIII", now(), x, y, WIDTH, HEIGHT))
     send(5, 4)
     time.sleep(0.04)
+    for _ in range(sum(turns)):
+        send(5, 5, struct.pack("=I", 0))
+        send(5, 7, struct.pack("=IIii", now(), 0, -15 * 256, -1))
+        send(5, 4)
+        time.sleep(0.03)
+    if turns:
+        continue
     button(1)
     time.sleep(0.05)
     button(0)

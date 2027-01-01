@@ -62,8 +62,8 @@ use crate::panel::app::show_screen;
 use crate::panel::kit::frame;
 use crate::panel::kit::{
     column, glow, icons, row, set_text, Button, CheckItem, CheckLine, CheckList, Checkbox, Checked,
-    Choice, Choices, ContextMenu, Dropdown, Foot, HelpIcon, InputEvent, InputState, Link, Note,
-    Tabs, TextInput, Tip as _, Tone, Truncated,
+    Choice, Choices, ContextMenu, Dropdown, Foot, Group, HelpIcon, InputEvent, InputState, Link,
+    Note, Tabs, TextInput, Tip as _, Tone, Truncated,
 };
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::routes;
@@ -339,7 +339,7 @@ impl MapView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (mode, pick_mode) = Choices::new(window, cx, |view: &mut Self, mode, _, cx| {
+        let (mode, pick_mode) = Choices::searched(window, cx, |view: &mut Self, mode, _, cx| {
             view.state.update(cx, |map, cx| map.set_mode(mode, cx))
         });
         let (ship, pick_ship) = Choices::new(window, cx, |view: &mut Self, ship, _, cx| {
@@ -502,8 +502,13 @@ impl MapView {
         let (from, around) = (map.from, map.about.chosen());
         let (filter, stay) = (map.settings.sites, map.settings.popup_secs);
         let name = |system: Option<usize>| system.map_or("", |s| data.systems[s].name.as_str());
-        let modes = choices(Mode::ALL, |m| m.name().into());
-        self.mode.set(modes, Some(&mode), window, cx);
+        let modes = Mode::GROUPS.map(|(title, modes)| {
+            let modes = modes
+                .iter()
+                .map(|&m| Choice::new(m, m.name()).finds(m.finds()));
+            Group::new(title, modes.collect())
+        });
+        self.mode.set_groups(modes.into(), Some(&mode), window, cx);
         let ships = choices(Ship::ALL, |s| s.name().into());
         self.ship.set(ships, Some(&ship), window, cx);
         let filters = Filter::ALL.map(|(filter, label)| Choice::new(filter, label));
@@ -1107,10 +1112,10 @@ impl MapView {
         };
         let labels = map.settings.site_labels;
         row()
-            .child(label("Colours").w(size::OPTIONS_LABEL))
+            .child(label("Map Filter").w(size::MAP_OPTIONS_LABEL))
             .child(
                 wide(size::MAP_COLORS)
-                    .child(Dropdown::new(&self.mode).accessibility_label("Colours")),
+                    .child(Dropdown::new(&self.mode).accessibility_label("Map Filter")),
             )
             .when(map.mode == Mode::JumpRange, |d| {
                 let level =
@@ -1187,7 +1192,7 @@ impl MapView {
         let settings = &self.state.read(cx).settings;
         let label = div()
             .flex_none()
-            .w(size::OPTIONS_LABEL)
+            .w(size::MAP_OPTIONS_LABEL)
             .text_size(text::DETAIL)
             .text_color(color(t.text_secondary))
             .child("Intel");
@@ -1276,7 +1281,7 @@ impl MapView {
         let settings = &map.settings;
         let label = div()
             .flex_none()
-            .w(size::OPTIONS_LABEL)
+            .w(size::MAP_OPTIONS_LABEL)
             .text_size(text::DETAIL)
             .text_color(color(t.text_secondary))
             .child("Show");

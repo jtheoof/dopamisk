@@ -79,6 +79,10 @@ pub mod size {
     pub const AGE: Pixels = px(60.);
     /// The words before a line of options.
     pub const OPTIONS_LABEL: Pixels = px(48.);
+    /// The same of the map's, for "Map Filter".
+    pub const MAP_OPTIONS_LABEL: Pixels = px(68.);
+    /// How high a list with a search field is at most.
+    pub const SEARCHED_LIST: Pixels = px(480.);
     /// The pitch of checkbox and radio rows.
     pub const CHECK_ROW: Pixels = px(28.);
     pub const CHECKBOX: Pixels = px(16.);

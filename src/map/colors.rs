@@ -16,6 +16,7 @@ pub enum Mode {
     Hostiles,
     Jumps,
     Kills,
+    Pods,
     NpcKills,
     Sovereignty,
     Mining,
@@ -26,16 +27,36 @@ pub enum Mode {
 type Scale = (fn(&Activity) -> u32, [u32; 5], [u32; 5]);
 
 impl Mode {
-    pub const ALL: [Mode; 8] = [
-        Mode::Security,
-        Mode::Hostiles,
-        Mode::Jumps,
-        Mode::Kills,
-        Mode::NpcKills,
-        Mode::Sovereignty,
-        Mode::Mining,
-        Mode::JumpRange,
+    /// As they're listed: in groups.
+    pub const GROUPS: [(&str, &[Mode]); 4] = [
+        ("Travel", &[Mode::Security, Mode::Jumps, Mode::JumpRange]),
+        (
+            "Combat",
+            &[Mode::Hostiles, Mode::Kills, Mode::Pods, Mode::NpcKills],
+        ),
+        ("Territory", &[Mode::Sovereignty]),
+        ("Resources", &[Mode::Mining]),
     ];
+
+    pub fn all() -> impl Iterator<Item = Mode> {
+        Mode::GROUPS
+            .into_iter()
+            .flat_map(|(_, modes)| modes.iter().copied())
+    }
+
+    /// What else players call it: a search finds it by that.
+    pub fn finds(self) -> &'static str {
+        match self {
+            Mode::Hostiles => "intel reds",
+            Mode::Jumps => "traffic",
+            Mode::Kills => "kills",
+            Mode::Pods => "capsules kills",
+            Mode::NpcKills => "rats ratting",
+            Mode::Sovereignty => "alliances holders",
+            Mode::Mining => "ore ice belts",
+            Mode::Security | Mode::JumpRange => "",
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -43,6 +64,7 @@ impl Mode {
             Mode::Hostiles => "Hostiles",
             Mode::Jumps => "Jumps (Last Hour)",
             Mode::Kills => "Ships Destroyed (Last Hour)",
+            Mode::Pods => "Pods Destroyed (Last Hour)",
             Mode::NpcKills => "NPC Kills (Last Hour)",
             Mode::Sovereignty => "Sovereignty",
             Mode::Mining => "Mining",
@@ -57,6 +79,7 @@ impl Mode {
             Mode::Hostiles => "hostiles",
             Mode::Jumps => "jumps",
             Mode::Kills => "kills",
+            Mode::Pods => "pods",
             Mode::NpcKills => "npc-kills",
             Mode::Sovereignty => "sovereignty",
             Mode::Mining => "mining",
@@ -65,7 +88,7 @@ impl Mode {
     }
 
     pub fn from_key(key: &str) -> Option<Mode> {
-        Mode::ALL.into_iter().find(|m| m.key() == key)
+        Mode::all().find(|m| m.key() == key)
     }
 
     /// Whether what's in a system's circle needs a line that says what it
@@ -87,6 +110,7 @@ impl Mode {
         match self {
             Mode::Jumps => Some((|a| a.jumps, [1, 10, 25, 50, 250], BUSY)),
             Mode::Kills => Some((|a| a.ships, [1, 3, 5, 10, 25], BUSY)),
+            Mode::Pods => Some((|a| a.pods, [1, 3, 5, 10, 25], BUSY)),
             Mode::NpcKills => Some((|a| a.npc_kills, [1, 50, 200, 500, 1000], BUSY)),
             _ => None,
         }
@@ -365,13 +389,13 @@ fn note(mode: Mode, inputs: &Inputs, system: usize, all: bool) -> Option<String>
         let what = match mode {
             Mode::Jumps => "jump",
             Mode::NpcKills => "NPC kill",
+            Mode::Pods => "pod",
             _ => "ship",
         };
         let s = if n == 1 { "" } else { "s" };
-        let lost = if mode == Mode::Kills {
-            " destroyed"
-        } else {
-            ""
+        let lost = match mode {
+            Mode::Kills | Mode::Pods => " destroyed",
+            _ => "",
         };
         let n = thousands(n.into());
         return Some(format!("{n} {what}{s}{lost} in the last hour"));
@@ -606,6 +630,9 @@ mod tests {
         let said = |system| note(Mode::Kills, &inputs, system, true);
         let one = Some("1 ship destroyed in the last hour".into());
         assert_eq!((said(0), said(1)), (None, one));
+        // They have a filter of their own.
+        let nine = Some("9 pods destroyed in the last hour".into());
+        assert_eq!(note(Mode::Pods, &inputs, 0, true), nine);
     }
 
     #[test]
@@ -712,7 +739,7 @@ mod tests {
             .filter(|c| **c == Some(IN_RANGE))
             .count();
         assert_eq!(green, reach.len());
-        for mode in Mode::ALL {
+        for mode in Mode::all() {
             assert_eq!(Mode::from_key(mode.key()), Some(mode));
         }
     }

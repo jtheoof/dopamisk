@@ -51,7 +51,7 @@ chromium --headless --hide-scrollbars --user-data-dir="$work/chromium" \
 
 gpu=()
 for device in /dev/dri /dev/nvidia*; do gpu+=(--dev-bind-try "$device" "$device"); done
-in_a_box() { # THEME, "notifications", "contracts", "wormholes", "rows", "opportunities", "scanner", or nothing for all the rest
+in_a_box() { # THEME, "notifications", "contracts", "wormholes", "rows", "sovereignty", "opportunities", "scanner", or nothing for all the rest
     local box
     box=$(mktemp -d "$work/box.XXXX")
     mkdir -p "$box"/{home,config,runtime,xdg}
@@ -72,5 +72,5 @@ in_a_box() { # THEME, "notifications", "contracts", "wormholes", "rows", "opport
 }
 
 rm -f "$work"/out/*
-for theme in "" notifications contracts wormholes rows opportunities scanner soe ore gallente; do in_a_box "$theme"; done
+for theme in "" notifications contracts wormholes rows sovereignty opportunities scanner soe ore gallente; do in_a_box "$theme"; done
 python3 -I "$kit/finish.py" "$work/out" site/img "$seed/interface.png"

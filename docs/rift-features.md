@@ -136,6 +136,7 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
   hostiles lit
 - [x] keep: system colours by security, hostiles, jumps, kills, NPC
   kills and sovereignty
+- [x] not from Rift: pods destroyed
 - [x] keep: jump range from a system or character
 - [ ] keep: a popup over a system with intel: pilots with portrait, alliance
   and ticker, ships, the gate they're at; a click opens zKillboard

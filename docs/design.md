@@ -339,7 +339,13 @@ From Rift's `SecurityColors.kt`, which matches the client:
 What systems are coloured by, measured in the client's map in December
 2026. Colours of data: the same in every theme, in `src/map/colors.rs`.
 
-What's counted (jumps, ships destroyed, NPC kills) goes from yellow to
+It's chosen in **Map Filter**, as the client calls it: a dropdown in groups
+(Travel, Combat, Territory, Resources), with the client's names where it has
+the same, and with a search field. It has nine now, one fewer than the rule
+asks for, but with the groups it's long already, and more are to come. Only
+what works is listed.
+
+What's counted (jumps, ships and pods destroyed, NPC kills) goes from yellow to
 orange, one ramp for all:
 
 | Jumps in the client | 1 | 5 | 11 | 22 | 32 | 39 | 62 | 64 |
@@ -353,7 +359,7 @@ last is ours, for what's busier than anything in the pictures:
 |---|---|---|---|---|---|
 | Colour | `#edbe31` | `#efaf2d` | `#ec9c26` | `#ef831f` | `#e8691a` |
 | Jumps | 1 | 10 | 25 | 50 | 250 |
-| Ships destroyed | 1 | 3 | 5 | 10 | 25 |
+| Ships destroyed, pods destroyed | 1 | 3 | 5 | 10 | 25 |
 | NPC kills | 1 | 50 | 200 | 500 | 1000 |
 
 A system without any is grey: `#8a8a87` in the client, quieter in ours.
@@ -515,7 +521,7 @@ for those over 50 characters, longer than any of the game's: they end in "…",
 before the state. Where there's no room the sites go all together, as a few of
 them would look like all.
 
-"Site Labels", a checkbox on the Colours line, right of the choice of sites
+"Site Labels", a checkbox on the Map Filter line, right of the choice of sites
 and there only with Mining, is for those who don't know the icons yet, and on
 at first. Each icon then has a line of its own, with the site's name after it
 in `text`, as on the card. Three lines, then "+2"; a fourth has the line that
@@ -2443,7 +2449,7 @@ lines.
   at once when the desktop asks for less motion. In a tiny window a region
   that still has no room isn't drawn, nor are its lines.
 - **They stay where they are**: in a window of one size a region is always in
-  the same place, whatever Colours, the legend, intel and the characters
+  the same place, whatever Map Filter, the legend, intel and the characters
   are. The legend has a strip of 200 px at the left for itself, also when
   it's off; labels too long for it are cut off. Regions with a gate
   between them are on the sides of each other that the game's map has
@@ -2511,7 +2517,7 @@ region's. It changes nothing else. Its tooltip says whom: "Focus Current
 Location: Ana Prime (Enter)". With their location not known, it's disabled and
 its tooltip says why.
 
-**Follow**, in the row over the map after Colours, is a checkbox and
+**Follow**, in the row over the map after Map Filter, is a checkbox and
 beside it whom: under General Main and Active Character (the
 character of the EVE client that had the focus last), then under
 Characters each one in the game, a chosen one who left in their place, as

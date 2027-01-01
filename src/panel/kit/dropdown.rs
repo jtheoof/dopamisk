@@ -9,15 +9,19 @@
 //! without its own frame and restyled through the kit theme (see
 //! `theme::restyle_kit`). Its value lives in a `SelectState` entity: use
 //! [`Choices`] to hold one and keep it in step with the screen's state.
-//! A long list can be in named [`Group`]s.
+//! A long list can be in named [`Group`]s, and have a search field
+//! ([`Choices::searched`]).
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, DismissEvent, Entity, FocusHandle, Focusable,
-    IntoElement, Pixels, RenderOnce, SharedString, Subscription, Window,
+    HighlightStyle, IntoElement, Pixels, RenderOnce, SharedString, StyledText, Subscription, Task,
+    UnderlineStyle, WeakEntity, Window,
 };
+use gpui_base::actions::Cancel;
 use gpui_component::select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState};
 use gpui_component::{Icon, IndexPath, Sizable};
 
@@ -51,21 +55,86 @@ impl<T> Group<T> {
 }
 
 /// What GPUI Kit's list asks for what it shows.
-pub struct Groups<T>(Vec<Group<T>>);
+pub struct Groups<T: SelectItem + 'static> {
+    all: Vec<Group<T>>,
+    /// Those with what's typed in the search field.
+    found: Vec<Group<T>>,
+    typed: Rc<Typed<T>>,
+}
+
+/// What's in the search field, and the dropdown it's of.
+struct Typed<T: SelectItem + 'static> {
+    text: RefCell<String>,
+    state: RefCell<Option<WeakEntity<SelectState<Groups<T>>>>>,
+}
+
+impl<T: SelectItem + 'static> Typed<T> {
+    fn none() -> Rc<Self> {
+        Rc::new(Typed {
+            text: RefCell::default(),
+            state: RefCell::new(None),
+        })
+    }
+
+    /// Once it's emptied: GPUI Kit lights the first choice, and Enter would
+    /// pick that instead of the current one.
+    fn light_current(&self, window: &mut Window, cx: &mut App) {
+        let Some(state) = self.state.borrow().clone() else {
+            return;
+        };
+        window.defer(cx, move |window, cx| {
+            let _ = state.update(cx, |s, cx| {
+                if let Some(current) = s.selected_value().cloned() {
+                    s.set_selected_value(&current, window, cx);
+                }
+            });
+        });
+    }
+}
+
+impl<T: SelectItem + 'static> Groups<T> {
+    fn new(all: Vec<Group<T>>, typed: Rc<Typed<T>>) -> Self {
+        let mut groups = Groups {
+            all,
+            found: Vec::new(),
+            typed,
+        };
+        groups.find();
+        groups
+    }
+
+    /// The list shrinks to what's found, and a group without any goes. This
+    /// is the only place that says so: GPUI Kit makes the list as high as
+    /// what it has.
+    fn find(&mut self) {
+        let typed = self.typed.text.borrow();
+        let found = self.all.iter().map(|group| Group {
+            title: group.title.clone(),
+            items: (group.items.iter())
+                .filter(|item| typed.is_empty() || item.matches(&typed))
+                .cloned()
+                .collect(),
+        });
+        self.found = match typed.is_empty() {
+            true => found.collect(),
+            false => found.filter(|group| !group.items.is_empty()).collect(),
+        };
+    }
+}
 
 impl<T: SelectItem + 'static> SelectDelegate for Groups<T> {
     type Item = T;
 
     fn sections_count(&self, _: &App) -> usize {
-        self.0.len()
+        self.found.len()
     }
 
     fn items_count(&self, section: usize) -> usize {
-        self.0.get(section).map_or(0, |g| g.items.len())
+        self.found.get(section).map_or(0, |g| g.items.len())
     }
 
     fn item(&self, ix: IndexPath) -> Option<&T> {
-        self.0.get(ix.section)?.items.get(ix.row)
+        self.found.get(ix.section)?.items.get(ix.row)
     }
 
     fn position<V>(&self, value: &V) -> Option<IndexPath>
@@ -73,10 +142,21 @@ impl<T: SelectItem + 'static> SelectDelegate for Groups<T> {
         T: SelectItem<Value = V>,
         V: PartialEq,
     {
-        self.0.iter().enumerate().find_map(|(section, group)| {
+        self.found.iter().enumerate().find_map(|(section, group)| {
             let row = group.items.iter().position(|i| i.value() == value)?;
             Some(IndexPath::default().section(section).row(row))
         })
+    }
+
+    fn perform_search(&mut self, typed: &str, window: &mut Window, cx: &mut App) -> Task<()> {
+        let typed = typed.trim().to_string();
+        let emptied = typed.is_empty();
+        let before = self.typed.text.replace(typed);
+        self.find();
+        if emptied && !before.is_empty() {
+            self.typed.light_current(window, cx);
+        }
+        Task::ready(())
     }
 
     fn render_section_header(
@@ -85,7 +165,7 @@ impl<T: SelectItem + 'static> SelectDelegate for Groups<T> {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let title = self.0.get(section)?.title.clone()?;
+        let title = self.found.get(section)?.title.clone()?;
         let t = tokens(window, cx);
         let header = div()
             // In line with the items' text.
@@ -107,6 +187,8 @@ pub struct Dropdown<T: SelectItem + 'static> {
     accessibility_label: Option<SharedString>,
     menu_width: Option<Pixels>,
     disabled: bool,
+    searched: bool,
+    typed: Rc<Typed<T>>,
 }
 
 impl<T: SelectItem + Clone + 'static> Dropdown<T> {
@@ -118,6 +200,8 @@ impl<T: SelectItem + Clone + 'static> Dropdown<T> {
             accessibility_label: None,
             menu_width: None,
             disabled: false,
+            searched: choices.searched,
+            typed: choices.typed.clone(),
         }
     }
 
@@ -149,7 +233,7 @@ impl<T: SelectItem + Clone + 'static> Dropdown<T> {
 
 impl<T: SelectItem + 'static> RenderOnce for Dropdown<T>
 where
-    T::Value: PartialEq,
+    T::Value: PartialEq + Clone,
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(window, cx);
@@ -218,7 +302,20 @@ where
             (Some(label), Some(p)) => Some(format!("{label}: {p}").into()),
             (label, p) => label.or(p.clone()),
         };
+        let (state, typed) = (self.state.clone(), self.typed);
         frame
+            .when(self.searched, |d| {
+                // Before the list, which closes: Esc clears the field first.
+                d.capture_action(move |_: &Cancel, window, cx| {
+                    let current = state.read(cx).selected_value().cloned();
+                    let Some(current) = current.filter(|_| !typed.text.borrow().is_empty()) else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    // It empties the field.
+                    state.update(cx, |s, cx| s.set_selected_value(&current, window, cx));
+                })
+            })
             .cursor_pointer()
             .hover(|s| s)
             .text_color(color(t.text))
@@ -243,6 +340,18 @@ where
                     .with_size(kit_size())
                     .icon(icons::caret_down())
                     .when(placeholder.is_some(), |s| s.placeholder(" "))
+                    .when(self.searched, |s| {
+                        s.search_placeholder("Search")
+                            .highlight_matches(true)
+                            .menu_max_h(size::SEARCHED_LIST)
+                            .empty(|window, cx| {
+                                let t = tokens(window, cx);
+                                div()
+                                    .p(size::S8)
+                                    .text_color(color(t.text_secondary))
+                                    .child("Nothing matches.")
+                            })
+                    })
                     .when_some(self.menu_width, |s, width| s.menu_width(width))
                     .when_some(name, |s, l: SharedString| s.accessibility_label(l))
                     .w_full()
@@ -256,6 +365,8 @@ where
 pub struct Choice<V> {
     pub value: V,
     pub label: SharedString,
+    /// Other words a search finds it by, unsaid.
+    finds: SharedString,
 }
 
 impl<V> Choice<V> {
@@ -263,8 +374,43 @@ impl<V> Choice<V> {
         Choice {
             value,
             label: label.into(),
+            finds: SharedString::default(),
         }
     }
+
+    /// Words players use for it that its name doesn't have.
+    pub fn finds(mut self, words: impl Into<SharedString>) -> Self {
+        self.finds = words.into();
+        self
+    }
+}
+
+/// The words of `text`, and where.
+fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let apart = |c: char| !c.is_alphanumeric();
+    let words = text.split(apart).filter(|word| !word.is_empty());
+    words.map(move |word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
+}
+
+/// How much of `word` is `typed`, in any case, if it starts with it.
+fn starts(word: &str, typed: &str) -> Option<usize> {
+    let mut letters = word.char_indices();
+    for typed in typed.chars() {
+        let (_, letter) = letters.next()?;
+        if !letter.to_lowercase().eq(typed.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(letters.next().map_or(word.len(), |(at, _)| at))
+}
+
+/// Where the words of `label` start with one of those typed.
+fn matched(label: &str, typed: &str) -> Vec<Range<usize>> {
+    let longest = |(at, word): (usize, &str)| {
+        let found = words(typed).filter_map(|(_, typed)| starts(word, typed));
+        found.max().map(|len| at..at + len)
+    };
+    words(label).filter_map(longest).collect()
 }
 
 impl<V: Clone + PartialEq + 'static> SelectItem for Choice<V> {
@@ -277,6 +423,33 @@ impl<V: Clone + PartialEq + 'static> SelectItem for Choice<V> {
     fn value(&self) -> &V {
         &self.value
     }
+
+    fn matches(&self, typed: &str) -> bool {
+        let found = |typed: &str| {
+            let mut own = words(&self.label).chain(words(&self.finds));
+            own.any(|(_, word)| starts(word, typed).is_some())
+        };
+        words(typed).all(|(_, typed)| found(typed))
+    }
+
+    fn render_highlighted(
+        &self,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        let ink = color(tokens(window, cx).found());
+        let style = HighlightStyle {
+            color: Some(ink),
+            underline: Some(UnderlineStyle {
+                thickness: size::LINE,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let found = matched(&self.label, typed).into_iter();
+        StyledText::new(self.label.clone()).with_highlights(found.map(|at| (at, style)))
+    }
 }
 
 /// A dropdown's state and the items it was last given, so they're only
@@ -288,6 +461,9 @@ pub struct Choices<T: SelectItem + 'static> {
     field: FocusHandle,
     /// The same items in another order, for once the list is closed.
     waiting: Rc<RefCell<Option<Vec<Group<T>>>>>,
+    /// Whether its list has a search field, and what's in that.
+    searched: bool,
+    typed: Rc<Typed<T>>,
 }
 
 /// Whether all that differs is the order of the items.
@@ -323,7 +499,35 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
     where
         T::Value: Clone,
     {
-        let state = cx.new(|cx| SelectState::new(Groups(Vec::new()), None, window, cx));
+        Self::with(false, window, cx, on_pick)
+    }
+
+    /// The same with a search field over its list (docs/design.md, Search in
+    /// a dropdown).
+    pub fn searched<V: 'static>(
+        window: &mut Window,
+        cx: &mut Context<V>,
+        on_pick: impl Fn(&mut V, T::Value, &mut Window, &mut Context<V>) + 'static,
+    ) -> (Self, Subscription)
+    where
+        T::Value: Clone,
+    {
+        Self::with(true, window, cx, on_pick)
+    }
+
+    fn with<V: 'static>(
+        searched: bool,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        on_pick: impl Fn(&mut V, T::Value, &mut Window, &mut Context<V>) + 'static,
+    ) -> (Self, Subscription)
+    where
+        T::Value: Clone,
+    {
+        let typed = Typed::none();
+        let none = Groups::new(Vec::new(), typed.clone());
+        let state = cx.new(|cx| SelectState::new(none, None, window, cx).searchable(searched));
+        typed.state.replace(Some(state.downgrade()));
         let sub = cx.subscribe_in(
             &state,
             window,
@@ -335,12 +539,14 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
         );
         let waiting: Rc<RefCell<Option<Vec<Group<T>>>>> = Rc::default();
         let put = waiting.clone();
+        let typed_then = typed.clone();
         let closed = cx.subscribe_in(
             &state,
             window,
             move |_, state, _: &DismissEvent, window, cx| {
                 if let Some(groups) = put.take() {
-                    state.update(cx, |s, cx| s.set_items(Groups(groups), window, cx));
+                    let groups = Groups::new(groups, typed_then.clone());
+                    state.update(cx, |s, cx| s.set_items(groups, window, cx));
                 }
             },
         );
@@ -350,6 +556,8 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
                 state,
                 groups: Vec::new(),
                 waiting,
+                searched,
+                typed,
             },
             Subscription::join(sub, closed),
         )
@@ -387,8 +595,9 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
             self.groups = groups.clone();
             self.waiting.replace(waits.then(|| groups.clone()));
             if !waits {
+                let groups = Groups::new(groups, self.typed.clone());
                 self.state
-                    .update(cx, |s, cx| s.set_items(Groups(groups), window, cx));
+                    .update(cx, |s, cx| s.set_items(groups, window, cx));
             }
         }
         let current = self.state.read(cx).selected_value().cloned();
@@ -418,5 +627,43 @@ mod tests {
         ];
         assert!(!only_moved(&before, &new));
         assert!(!only_moved(&before, &moved[..1]));
+    }
+
+    #[test]
+    fn a_search_finds_the_start_of_words() {
+        let typed = Typed::none();
+        let of = |title: &str, items: &[&'static str]| {
+            let items = items.iter().map(|&name| match name {
+                "NPC Kills" => Choice::new(name, name).finds("rats"),
+                _ => Choice::new(name, name),
+            });
+            Group::new(title.to_string(), items.collect())
+        };
+        let all = vec![
+            of("Combat", &["Ships Destroyed (Last Hour)", "NPC Kills"]),
+            of("Industry", &["Station Services"]),
+        ];
+        let found = |said: &str| {
+            typed.text.replace(said.into());
+            let found = Groups::new(all.clone(), typed.clone()).found;
+            let names = found.iter().flat_map(|g| g.items.iter().map(|i| i.value));
+            (found.len(), names.collect::<Vec<_>>())
+        };
+        assert_eq!(found("").1.len(), 3);
+        assert_eq!(found("DES"), (1, vec!["Ships Destroyed (Last Hour)"]));
+        assert_eq!(found("hour shi"), found("des"));
+        assert_eq!(found("rat"), (1, vec!["NPC Kills"]));
+        assert_eq!(found("ice"), (0, vec![]));
+        assert_eq!(found("s").0, 2);
+    }
+
+    #[test]
+    fn what_matches_is_marked() {
+        assert_eq!(
+            matched("Ships Destroyed (Last Hour)", "des hour"),
+            [6..9, 22..26]
+        );
+        assert_eq!(matched("Séance Élan (Élan)", "él"), [8..11, 15..18]);
+        assert!(matched("NPC Kills", "rats").is_empty());
     }
 }

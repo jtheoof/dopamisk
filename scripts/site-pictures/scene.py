@@ -213,6 +213,15 @@ for (n, i), p in zip([*WHO.items(), *FOES.items(), *SCOUTS.items()], pal):
 for i, p in ((90000301, pal[8]), (90000302, pal[7])):
     png(c / f"pictures/pilot-{i}", p)
 png(c / "pictures/corporation-98000004", pal[6])
+if sys.argv[4] == "sovereignty":
+    sys.path.insert(0, str(pathlib.Path(__file__).parent))
+    sys.dont_write_bytecode = True
+    import sovereignty
+
+    sovereignty.logos(c / "pictures")
+    config = (cfg / "config.toml").read_text()
+    config = config.replace("[map]\n", '[map]\ncolors = "sovereignty"\nansiblex_routes = false\n')
+    (cfg / "config.toml").write_text(config)
 # A Large Kylixium Deposit: how much there is of each ore when it's full, in
 # units, how much of that others left, and how much of it at the second scan.
 site = [
