@@ -202,14 +202,14 @@ impl MapView {
             .set_groups(groups, Some(&chosen), window, cx);
     }
 
-    /// Following on or off, and whom: the choice waits while it's off.
+    /// Following on or off, and whom: that's also whom Focus Current Location
+    /// shows, with following off as well.
     pub(super) fn follow_options(&self, cx: &gpui::App) -> Div {
         let map = self.state.read(cx);
         let state = self.state.clone();
         let blind = map.settings.following == Following::Flying && !eve_focus::is_told();
         // As wide as the ship's, for the longest names.
         let whom = Dropdown::new(&self.following_whom)
-            .disabled(!map.about.follows())
             .menu_width(size::MAP_SHIP)
             .accessibility_label("Whom to Follow");
         let follow = Checkbox::new("follow")
@@ -218,7 +218,7 @@ impl MapView {
             .on_change(move |on, _, cx| state.update(cx, |map, cx| map.set_follow(on, cx)));
         let why = "This Dopamisk can't tell which EVE client has the focus: it runs without \
                    its previews (started apart from its daemon, or they couldn't start), \
-                   so the map follows your main.";
+                   so Active Character is your main.";
         row()
             .flex_none()
             // Apart from the next option, as Which Intel is.
@@ -234,7 +234,7 @@ impl MapView {
                     .id("follow-whom")
                     .flex_none()
                     .w(size::MAP_SEARCH)
-                    .tip("Whom the map follows")
+                    .tip("Whom the map follows, and Focus Current Location shows")
                     .child(whom),
             )
             .when(blind, |d| {

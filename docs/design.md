@@ -2430,19 +2430,24 @@ dot in a ring with four ticks, and four corners. They stand left of the
 list when it comes down to them, and the cards and names keep off them; the legend leaves them room.
 They show things in what the list and the legend leave free. Enter and Space
 do the same while the map itself has the keyboard; a button or a checkbox
-that has it takes them. With nobody's location known, the first is disabled
-and its tooltip says why.
+that has it takes them. The first shows the character chosen beside Follow,
+whether that's ticked or not: on the open map if they're on it, else on their
+region's. It changes nothing else. Its tooltip says whom: "Focus Current
+Location: Ana Prime (Enter)". With their location not known, it's disabled and
+its tooltip says why.
 
 **Follow**, in the row over the map after Colours, is a checkbox and
 beside it whom: under General Main and Active Character (the
 character of the EVE client that had the focus last), then under
 Characters each one in the game, a chosen one who left in their place, as
-"Name (not in the game)". The choice is disabled while the box is unticked, as
-Card Duration is, and F ticks and unticks it. Where Dopamisk can't tell
-which client has the focus, a problem icon after the choice says so, and
-the main is followed. Followed, a character is the map's "you are here":
-Nearby, the jump range and Focus Current Location are about them, and the
-fields' placeholders say their name.
+"Name (not in the game)". Main is the first character in the game while the
+main isn't. The choice can be used while the box is unticked, as
+it's also whom Focus Current Location shows. F ticks and unticks the box. Where
+Dopamisk can't tell which client has the focus, a problem icon after the choice
+says so. Active Character is the main then, and also until a client has had the
+focus. Dopamisk's own windows don't count: a click on the map changes nothing.
+Followed, a character is the map's "you are here": Nearby and the jump range are
+about them, and the fields' placeholders say their name.
 
 **Follow or Around, one of them**: Nearby is about whoever is followed, or about
 the system in Around. A system typed there, or a card's Nearby, unticks Follow.

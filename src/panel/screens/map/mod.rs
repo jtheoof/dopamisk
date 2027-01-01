@@ -672,31 +672,59 @@ impl Screen for Map {
     }
 }
 
+/// The one `following` names, unless it's the main: whoever is flown is the
+/// main until one is.
+fn by_name<'a>(following: &'a Following, flying: Option<&'a str>) -> Option<&'a str> {
+    match following {
+        Following::Main => None,
+        Following::Flying => flying,
+        Following::Character(name) => Some(name),
+    }
+}
+
+/// The one of that name, if it's known where they are; without a name the
+/// main, or the first there is.
+fn locate<'a>(
+    name: Option<&str>,
+    main: Option<&str>,
+    positions: &'a [(String, usize)],
+) -> Option<&'a (String, usize)> {
+    let of = |who: &str| positions.iter().find(|(name, _)| name == who);
+    match name {
+        Some(name) => of(name),
+        None => main.and_then(of).or_else(|| positions.first()),
+    }
+}
+
 impl Map {
     /// The character followed, and the system they're in: the main
     /// unless following another, who may not be in the game.
     fn main(&self, cx: &gpui::App) -> Option<(String, usize)> {
-        let positions = &self.shared.intel.read(cx).positions;
-        if let Some(name) = self.chosen() {
-            return positions.iter().find(|(n, _)| n == name).cloned();
-        }
-        let main = self.shared.config(cx).main_character.as_ref();
-        (positions.iter().find(|(name, _)| Some(name) == main))
-            .or_else(|| positions.first())
-            .cloned()
+        self.locate(self.chosen(), cx)
     }
 
-    /// The character followed by name, while it isn't the main. Whoever
-    /// is flown is the main until one is, or where nothing tells.
+    /// The character chosen beside Follow, whether that's on or not, and
+    /// where they are: whom Focus Current Location shows.
+    fn current(&self, cx: &gpui::App) -> Option<(String, usize)> {
+        self.locate(self.whom(), cx)
+    }
+
+    /// Where the one of that name is, or the main.
+    fn locate(&self, name: Option<&str>, cx: &gpui::App) -> Option<(String, usize)> {
+        let main = self.shared.config(cx).main_character.as_deref();
+        locate(name, main, &self.shared.intel.read(cx).positions).cloned()
+    }
+
+    /// The character followed by name, while it isn't the main.
     fn chosen(&self) -> Option<&str> {
-        if !self.about.follows() {
-            return None;
-        }
-        match &self.settings.following {
-            Following::Main => None,
-            Following::Flying => self.flying.as_deref().filter(|_| eve_focus::is_told()),
-            Following::Character(name) => Some(name),
-        }
+        self.whom().filter(|_| self.about.follows())
+    }
+
+    /// The one chosen beside Follow, unless it's the main, as it is where
+    /// nothing tells who is flown.
+    fn whom(&self) -> Option<&str> {
+        let flying = self.flying.as_deref().filter(|_| eve_focus::is_told());
+        by_name(&self.settings.following, flying)
     }
 
     /// The player switched to another EVE client.
@@ -713,7 +741,9 @@ impl Map {
             if home != self.home {
                 self.changed(cx);
             }
-            // Its name, in the options and the fields.
+        }
+        if self.settings.following == Following::Flying {
+            // Its name, in the options, the fields and the tooltip.
             cx.notify();
         }
     }
@@ -1041,35 +1071,37 @@ impl Map {
         };
         match self.tab {
             Tab::NewEden | Tab::Regions | Tab::Nearby if !region => {}
-            _ => {
-                let region = self.region_of(home);
-                if self.tab == Tab::Region(region) {
-                    return;
-                }
-                let last = self.followed.take();
-                if !self.regions.contains(&region) {
-                    match self.regions.iter().position(|&r| Some(r) == last) {
-                        Some(at) => self.regions[at] = region,
-                        None => self.regions.push(region),
-                    }
-                    self.followed = Some(region);
-                }
-                self.tab = Tab::Region(region);
-            }
+            _ => self.go_to_region_of(home),
         }
     }
 
-    /// Why the main can't be shown: nobody knows where they are, or it's
-    /// on no map.
-    fn lost(&self, cx: &gpui::App) -> Option<String> {
-        match self.main(cx) {
+    /// Show the region of a character's system, in place of the last one that
+    /// was opened this way.
+    fn go_to_region_of(&mut self, system: usize) {
+        let region = self.region_of(system);
+        if self.tab == Tab::Region(region) {
+            return;
+        }
+        let last = self.followed.take();
+        if !self.regions.contains(&region) {
+            match self.regions.iter().position(|&r| Some(r) == last) {
+                Some(at) => self.regions[at] = region,
+                None => self.regions.push(region),
+            }
+            self.followed = Some(region);
+        }
+        self.tab = Tab::Region(region);
+    }
+
+    /// Why the one of that name, or the main, can't be shown: nobody knows
+    /// where they are, or it's on no map.
+    fn lost(&self, name: Option<&str>, cx: &gpui::App) -> Option<String> {
+        match self.locate(name, cx) {
             // They're in a client: it's only that nothing says where.
-            None if let (Some(name), Following::Flying) =
-                (self.chosen(), &self.settings.following) =>
-            {
+            None if let (Some(name), Following::Flying) = (name, &self.settings.following) => {
                 Some(format!("{name}'s location isn't known."))
             }
-            None if let Some(name) = self.chosen() => Some(format!(
+            None if let Some(name) = name => Some(format!(
                 "{name} isn't in the game, so there's no location to show."
             )),
             None => Some(
@@ -1083,18 +1115,30 @@ impl Map {
         }
     }
 
-    /// Bring the main to the middle, or `aside`, so many pixels left and up
-    /// of it: on this chart if they're on it, else where following them
-    /// would go. It doesn't switch that on.
-    fn focus_main(&mut self, aside: (f32, f32), cx: &mut Context<Self>) {
-        self.set_home(self.main(cx).map(|(_, system)| system), cx);
-        let Some(home) = self.home.filter(|&h| self.is_on_map(h)) else {
+    /// Bring the one chosen beside Follow to the middle, or `aside`, so many
+    /// pixels left and up of it: on this chart if they're on it, else on their
+    /// region's. Nothing else changes: not whether they're followed, nor what
+    /// Nearby and the jump range are about. Without a place to show, as when
+    /// the button is disabled, nothing does.
+    fn focus_current(&mut self, aside: (f32, f32), cx: &mut Context<Self>) {
+        let there = self.current(cx).map(|(_, system)| system);
+        let Some(there) = there.filter(|&s| self.is_on_map(s)) else {
             return;
         };
-        if self.shows_regions() || !self.is_on_chart(home) {
-            self.by_hand(cx, |map, _| map.go_home(true));
+        let follows = self.about.follows();
+        if follows {
+            self.set_home(Some(there), cx);
         }
-        self.lens.borrow_mut().look = Some((home, aside));
+        if self.shows_regions() || !self.is_on_chart(there) {
+            self.by_hand(cx, |map, cx| {
+                map.go_to_region_of(there);
+                if !follows {
+                    // Opened by hand, so its alerts count as open too.
+                    map.keep_followed(cx);
+                }
+            });
+        }
+        self.lens.borrow_mut().look = Some((there, aside));
         self.changed(cx);
     }
 
@@ -1123,7 +1167,7 @@ impl Map {
         self.save_regions(cx);
     }
 
-    /// Follow another character, or the main.
+    /// Choose another character to follow and to focus on, or the main.
     fn set_following(&mut self, following: Following, cx: &mut Context<Self>) {
         if following == self.settings.following {
             return;
@@ -1134,6 +1178,7 @@ impl Map {
         if self.about.follows() {
             self.set_follow(true, cx);
         }
+        cx.notify();
     }
 
     /// [`Self::turn_to`] the tab the player chose.
@@ -1792,6 +1837,26 @@ fn nearby_view(settings: &MapSettings) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_shows_the_one_chosen_beside_follow() {
+        let at = |name: &str, system| (name.to_string(), system);
+        let positions = [at("Ana Prime", 3), at("Ben Sample", 4), at("Cid Solace", 5)];
+        let shown = |following: &Following, flying, main| {
+            locate(by_name(following, flying), main, &positions).map(|(name, _)| name.as_str())
+        };
+        let (ben, cid) = (Some("Ben Sample"), Some("Cid Solace"));
+        assert_eq!(shown(&Following::Main, cid, ben), ben);
+        assert_eq!(shown(&Following::Flying, cid, ben), cid);
+        assert_eq!(shown(&Following::Flying, None, ben), ben, "nobody flown");
+        // Where the one flown is isn't known: it's nobody else then.
+        assert_eq!(shown(&Following::Flying, Some("Mira Testpilot"), ben), None);
+        let named = |name: &str| Following::Character(name.into());
+        let ana = Some("Ana Prime");
+        assert_eq!(shown(&named("Ana Prime"), cid, ben), ana);
+        assert_eq!(shown(&named("Mira Testpilot"), cid, ben), None);
+        assert_eq!(shown(&Following::Main, None, None), ana, "no main is set");
+    }
 
     #[test]
     fn nearby_is_as_in_the_game_unless_it_is_rows() {
