@@ -237,9 +237,13 @@ struct Follower {
 
 impl Follower {
     /// In place of `before`, for other channels. What was read of the scans
-    /// stays so, and zKillboard is still left alone if it asked for that.
+    /// stays so, and zKillboard is still left alone if it asked for that, be it
+    /// before Dopamisk started.
     fn after(before: Option<Follower>, logs: PathBuf, settings: Settings) -> Self {
-        let (scans, kills_from) = before.map(|f| (f.scans, f.kills_from)).unwrap_or_default();
+        let (scans, kills_from) = match before {
+            Some(before) => (before.scans, before.kills_from),
+            None => (Scans::default(), Source::kept()),
+        };
         Follower {
             kills_from,
             ..Follower::new(logs, settings, scans)

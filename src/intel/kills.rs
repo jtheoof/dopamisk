@@ -4,10 +4,13 @@
 
 use super::chat_log::parse_time;
 use super::positions::now;
+use crate::assets::load::{read, write};
 use crate::eve_api::{Affiliation, Api};
 use crate::eve_data;
 use serde::{de::DeserializeOwned, Deserialize};
 use std::collections::{BTreeMap, HashMap};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -18,16 +21,19 @@ const FEED: &str = "https://r2z2.zkillboard.com/ephemeral";
 /// (<https://zkillboard.com/api/docs/>).
 const POLL: Duration = Duration::from_secs(6);
 const MAX_POLL: Duration = Duration::from_secs(30);
-/// Between two kills that are there already.
-const NEXT: Duration = Duration::from_millis(100);
-/// Between two kills of the past, read to know what happened just before.
-const PAST: Duration = Duration::from_millis(500);
+/// Between an answer and the next question, whatever is asked: four a second
+/// at most. It blocks an address that asks 15 times a second, and others may
+/// ask from the same one.
+const PACE: Duration = Duration::from_millis(250);
 /// After a failure, twice as long after each one more, up to `MAX_RETRY`.
 /// zKillboard blocks those who ask on.
 const RETRY: Duration = Duration::from_secs(10);
 const MAX_RETRY: Duration = Duration::from_secs(300);
 /// It may ask for longer, but no more than this counts.
 const MAX_ASKED: Duration = Duration::from_secs(24 * 3600);
+/// The file with the Unix time until which it asked to wait, for the next
+/// start.
+const WAIT: &str = "zkillboard-wait";
 /// With no new kill for this long, the count may have moved on. Asking for
 /// the count more than every few minutes gets one blocked too.
 const STALLED: Duration = Duration::from_secs(300);
@@ -160,13 +166,18 @@ impl Posted {
 pub struct Source {
     url: String,
     refusals: Arc<Mutex<Refusals>>,
+    /// When it last answered, or failed to.
+    answered: Arc<Mutex<Option<Instant>>>,
+    /// The folder a wait is kept in, if it is.
+    dir: Option<PathBuf>,
 }
 
-/// Failures in a row, since when, and until when nothing at all is asked.
+/// Failures in a row, from when on kills are missing for them, and until when
+/// nothing at all is asked.
 #[derive(Default)]
 struct Refusals {
     failed: u32,
-    since: Option<Instant>,
+    missing_from: Option<Instant>,
     quiet_until: Option<Instant>,
 }
 
@@ -181,6 +192,52 @@ impl Source {
         Source {
             url: url.into(),
             refusals: Arc::default(),
+            answered: Arc::default(),
+            dir: None,
+        }
+    }
+
+    /// The real one, with the wait it asked for before Dopamisk started.
+    pub fn kept() -> Source {
+        Source::at(FEED).kept_in(&crate::paths::log_dir())
+    }
+
+    /// Keep a wait in `dir`, and go on with the one that's there. One that's
+    /// longer than any it keeps is from a broken file, or the clock was set
+    /// back: it would be as long again at each start.
+    fn kept_in(mut self, dir: &Path) -> Source {
+        self.dir = Some(dir.to_path_buf());
+        let until = read::<i64>(&dir.join(format!("{WAIT}.json")));
+        let left = until.map_or(0, |until| until.saturating_sub(now()));
+        let left = Duration::from_secs(left.max(0) as u64);
+        if left.is_zero() || left > MAX_ASKED {
+            self.forget_wait();
+            return self;
+        }
+        eprintln!("Kills: zKillboard asked to wait, {} more", minutes(left));
+        let now = Instant::now();
+        *self.refusals() = Refusals {
+            failed: 1,
+            missing_from: Some(now),
+            quiet_until: Some(now + left),
+        };
+        self
+    }
+
+    fn keep_wait(&self, wait: Duration) {
+        let Some(dir) = &self.dir else { return };
+        if let Err(e) = write(dir, WAIT, &(now() + wait.as_secs() as i64)) {
+            eprintln!("Kills: couldn't keep how long to wait: {e}");
+        }
+    }
+
+    fn forget_wait(&self) {
+        let Some(dir) = &self.dir else { return };
+        match std::fs::remove_file(dir.join(format!("{WAIT}.json"))) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                eprintln!("Kills: couldn't forget the wait: {e}");
+            }
+            _ => {}
         }
     }
 
@@ -192,11 +249,21 @@ impl Source {
         self.refusals().quiet_until
     }
 
+    fn answered(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.answered.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// When anything may be asked again. None if it's never been asked.
+    fn free_at(&self) -> Option<Instant> {
+        let paced = self.answered().map(|at| at + PACE);
+        paced.max(self.quiet_until())
+    }
+
     /// When it's asked again, if it hasn't answered for so long that kills are
     /// missing.
     fn next_try(&self, now: Instant) -> Option<Instant> {
         let refusals = self.refusals();
-        let long = now.saturating_duration_since(refusals.since?) >= MISSING;
+        let long = now >= refusals.missing_from?;
         refusals.quiet_until.filter(|_| long)
     }
 
@@ -206,7 +273,7 @@ impl Source {
         let source = Source::at("http://127.0.0.1:1");
         *source.refusals() = Refusals {
             failed: 9,
-            since: Some(since),
+            missing_from: Some(since + MISSING),
             quiet_until: Some(quiet_until),
         };
         source
@@ -288,7 +355,6 @@ struct Feed {
     moved: Instant,
     /// The kill of the past to read, back to `since`, in Unix time.
     past: Option<u64>,
-    past_at: Instant,
     since: i64,
     missing: u32,
 }
@@ -303,7 +369,6 @@ impl Feed {
             unreadable: 0,
             moved: now,
             past: None,
-            past_at: now,
             since,
             missing: 0,
         }
@@ -311,26 +376,25 @@ impl Feed {
 
     /// When there's something to ask again.
     fn look_at(&self) -> Instant {
-        let next = match self.past {
-            Some(_) => self.next_at.min(self.past_at),
-            None => self.next_at,
-        };
-        self.once_asked(next)
-    }
-
-    /// `at`, or when the wait is over.
-    fn once_asked(&self, at: Instant) -> Instant {
-        self.source.quiet_until().map_or(at, |until| at.max(until))
-    }
-
-    /// Ask what's to be asked by now. The waits count from the answers, which
-    /// may take a while: `now` is asked for the time again after them.
-    fn look(&mut self, now: Clock, send: &impl Fn(Posted)) {
-        if now() >= self.once_asked(self.next_at) {
-            self.look_ahead(now, send);
+        let free_at = self.source.free_at();
+        match free_at {
+            // The past only waits until it may be asked.
+            Some(free_at) if self.past.is_some() => free_at,
+            _ => free_at.map_or(self.next_at, |at| at.max(self.next_at)),
         }
-        if now() >= self.once_asked(self.past_at) {
-            self.look_back(now, send);
+    }
+
+    /// Ask one thing, if it's time: what's new before the past. The waits
+    /// count from the answers, which may take a while: `now` is asked for the
+    /// time again after them.
+    fn look(&mut self, now: Clock, send: &impl Fn(Posted)) {
+        let at = now();
+        if at < self.look_at() {
+            return;
+        }
+        match at >= self.next_at {
+            true => self.look_ahead(now, send),
+            false => self.look_back(now, send),
         }
     }
 
@@ -350,7 +414,7 @@ impl Feed {
                     // It's told once in many kills: it may be behind.
                     self.next = self.next.max(Some(last.sequence + 1));
                     self.moved = now();
-                    self.next_at = now() + NEXT;
+                    self.next_at = now();
                 }
                 Answer::NotThere | Answer::Unreadable => {
                     self.fail(now, None, "there's no count of the kills")
@@ -385,13 +449,12 @@ impl Feed {
         self.next = Some(id + 1);
         (self.not_yet, self.unreadable) = (0, 0);
         self.moved = now();
-        self.next_at = now() + NEXT;
+        self.next_at = now();
     }
 
     fn look_back(&mut self, now: Clock, send: &impl Fn(Posted)) {
         let Some(id) = self.past else { return };
         let answer = self.ask::<Posted>(&id.to_string(), now);
-        self.past_at = now() + PAST;
         let go_on = match answer {
             Answer::Is(posted) => {
                 self.missing = 0;
@@ -412,7 +475,9 @@ impl Feed {
 
     fn ask<T: DeserializeOwned>(&mut self, name: &str, now: Clock) -> Answer<T> {
         let url = format!("{}/{name}.json", self.source.url);
-        let answer = match Api::shared().client().get(url).send() {
+        let answer = Api::shared().client().get(url).send();
+        *self.source.answered() = Some(now());
+        let answer = match answer {
             Ok(answer) => answer,
             Err(e) => {
                 self.fail(now, None, &format!("couldn't ask zKillboard: {e}"));
@@ -442,27 +507,45 @@ impl Feed {
         if refusals.failed > 0 && (name != "sequence" || matches!(answer, Answer::Is(_))) {
             eprintln!("Kills: zKillboard answers again");
             *refusals = Refusals::default();
+            self.source.forget_wait();
         }
         answer
     }
 
     /// Ask nothing for a while, `asked` at least. Only the first failure in a
-    /// row is logged.
+    /// row is logged, and one that asks for longer than it would wait anyway.
     fn fail(&mut self, now: Clock, asked: Option<Duration>, why: &str) {
         let mut refusals = self.source.refusals();
-        if refusals.failed == 0 {
-            eprintln!("Kills: {why}. Trying again, less and less often");
-        }
         let wait = (RETRY * 2u32.pow(refusals.failed.min(10))).min(MAX_RETRY);
+        match asked {
+            Some(asked) if refusals.failed == 0 || asked > wait => {
+                eprintln!("Kills: {why}, and to wait {}", minutes(asked))
+            }
+            None if refusals.failed == 0 => {
+                eprintln!("Kills: {why}. Trying again, less and less often")
+            }
+            _ => {}
+        }
         let wait = wait.max(asked.unwrap_or_default().min(MAX_ASKED));
+        if asked.is_some() {
+            self.source.keep_wait(wait);
+        }
         refusals.failed += 1;
         let failed_at = now();
         let until = failed_at + wait;
-        refusals.since.get_or_insert(failed_at);
+        (refusals.missing_from).get_or_insert(failed_at + MISSING);
         refusals.quiet_until = Some(until);
         // The kills of the meantime come first, not a look at the count: that's
         // after them all.
         self.moved = until;
+    }
+}
+
+/// A wait, for the log: "30 min".
+fn minutes(wait: Duration) -> String {
+    match wait.as_secs() {
+        secs @ ..60 => format!("{secs} s"),
+        secs => format!("{} min", secs.div_ceil(60)),
     }
 }
 
@@ -724,6 +807,99 @@ mod tests {
         assert_eq!(counts, 3, "every five minutes: {all:?}");
         let again = all.iter().filter(|a| a.1 == "51").count();
         assert_eq!(again, 1, "no kill is told twice");
+    }
+
+    #[test]
+    fn asks_four_times_a_second_at_most_and_catches_up() {
+        // Refused for an hour at kill 52. There were 300 more meanwhile, and
+        // some of the past are left to read.
+        let refused = std::sync::atomic::AtomicBool::new(false);
+        let (mut feed, asked) = server(move |name| match name.parse::<u64>() {
+            Err(_) => count(50),
+            Ok(52) if !refused.swap(true, std::sync::atomic::Ordering::Relaxed) => {
+                ("429 No\r\nRetry-After: 3600", String::new())
+            }
+            Ok(20) => kill(999),
+            Ok(21..=352) => kill(2000),
+            Ok(_) => (NONE, String::new()),
+        });
+        let start = feed.next_at;
+        let (mut times, mut names) = (Vec::new(), Vec::new());
+        while feed.look_at() < start + Duration::from_secs(3600 + 120) {
+            let at = feed.look_at();
+            feed.look(&|| at, &|_| {});
+            for name in asked.try_iter() {
+                times.push(at);
+                names.push(name);
+            }
+        }
+        let second = Duration::from_secs(1);
+        assert!(times.windows(5).all(|t| t[4] - t[0] >= second));
+        let missed: Vec<u64> = (20..=352)
+            .filter(|n| !names.contains(&n.to_string()))
+            .collect();
+        assert_eq!(missed, [0; 0], "all of them in two minutes");
+        // Whoever follows them next keeps to it too.
+        let next = Feed::new(feed.source.clone(), 1000, start);
+        assert!(next.look_at() >= *times.last().unwrap() + PACE);
+    }
+
+    #[test]
+    fn a_wait_outlasts_a_restart() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let dir = crate::test_dir::TestDir::new();
+        let file = dir.join("zkillboard-wait.json");
+        let refusals = AtomicU32::new(0);
+        let (mut feed, asked) =
+            server(
+                move |name| match (refusals.fetch_add(1, Ordering::Relaxed), name) {
+                    (0, _) => ("429 No\r\nRetry-After: 3600", String::new()),
+                    (_, "sequence") => count(50),
+                    _ => (NONE, String::new()),
+                },
+            );
+        feed.source = feed.source.kept_in(&dir);
+        let start = feed.next_at;
+        follow(&mut feed, &asked, start, 1);
+        let until: i64 = read(&file).unwrap();
+        assert!((3590..=3600).contains(&(until - now())), "{until}");
+
+        // Dopamisk starts again.
+        let source = Source::at(&feed.source.url).kept_in(&dir);
+        let mut feed = Feed::new(source, 1000, Instant::now());
+        let start = feed.next_at;
+        let next_try = feed.source.next_try(start).expect("kills are missing");
+        let left = next_try.duration_since(start).as_secs();
+        assert!((3580..=3600).contains(&left), "{left}");
+        assert!(follow(&mut feed, &asked, start, left).is_empty());
+        assert!(file.exists());
+        assert!(!follow(&mut feed, &asked, start, 3602).is_empty());
+        assert_eq!(feed.source.next_try(start + MAX_ASKED), None);
+        assert!(!file.exists(), "it answered");
+    }
+
+    #[test]
+    fn only_a_wait_that_makes_sense_counts_after_a_restart() {
+        let dir = crate::test_dir::TestDir::new();
+        let file = dir.join("zkillboard-wait.json");
+        let quiet_until = || Source::at("").kept_in(&dir).quiet_until();
+        assert_eq!(quiet_until(), None, "there's none");
+        let day = MAX_ASKED.as_secs() as i64;
+        let [past, far] = [now() - 5, now() + day + 60].map(|t| t.to_string());
+        let (least, most) = (i64::MIN.to_string(), i64::MAX.to_string());
+        for text in [&past, &far, &least, &most, "soon", "", "[1]"] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(quiet_until(), None, "{text}");
+            assert!(!file.exists(), "{text}");
+        }
+        std::fs::write(&file, (now() + day).to_string()).unwrap();
+        assert!(quiet_until().is_some(), "the longest it keeps");
+    }
+
+    #[test]
+    fn tells_a_wait_in_minutes() {
+        let told = [45, 60, 1741, 1800].map(|s| minutes(Duration::from_secs(s)));
+        assert_eq!(told, ["45 s", "1 min", "30 min", "30 min"]);
     }
 
     /// `DOPAMISK_TEST_PAST=300 cargo test real_kills -- --ignored --nocapture`
