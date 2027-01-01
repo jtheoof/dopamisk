@@ -6,7 +6,7 @@ use super::chat_log::{ChatLogs, EVE_SYSTEM};
 use super::jumps::Jumps;
 use super::kills::{Kill, Source, Watch};
 use super::lookback::{self, OfWormhole};
-use super::positions::{self, now};
+use super::positions::{self, now, Clients, InGame};
 use super::read::{self, Kind};
 use super::scans::Scans;
 use super::state::{Earlier, Flown, Known, Report, Said, Sense, State, CONTEXT_WITHIN};
@@ -17,6 +17,7 @@ use crate::eve_api::Api;
 use crate::eve_data;
 use crate::eve_settings::layout::Layout;
 use crate::local_scan::systems::SystemTracker;
+use crate::waypoint;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -119,10 +120,20 @@ pub struct Update {
     pub said: Option<Said>,
     /// The last ship each pilot was seen in, if that changed.
     pub flown: Option<Flown>,
-    /// Where each character is, if one moved.
-    pub positions: Option<Vec<(String, usize)>>,
+    /// Where the characters are, if one moved, logged in or logged out.
+    pub places: Option<Places>,
     /// The channels there are logs of, if there are others.
     pub channels: Option<Vec<String>>,
+}
+
+/// Where the characters are, by name: the index of the system.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Places {
+    /// Those in the game now.
+    pub in_game: Vec<(String, usize)>,
+    /// All who were since the last downtime: who logged out is where they
+    /// did.
+    pub last: Vec<(String, usize)>,
 }
 
 /// How long a pilot's last ship is remembered, in seconds, if it's `set`
@@ -186,6 +197,7 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
             let ask = |names: &[String]| Api::shared().pilots(names);
             let kills = follower.kills(wanted.intel.kills);
             let mut update = follower.poll(now(), &kills, ask);
+            update.places = follower.moved(Instant::now(), waypoint::seen_clients);
             update.wormholes = follower.look_back(now(), ask);
             update.jumped = follower.jumped(now(), || clones::Disk::shared().kept());
             update.restart = restart;
@@ -231,7 +243,8 @@ struct Follower {
     earlier: Earlier,
     said: Said,
     flown: Flown,
-    positions: Vec<(String, usize)>,
+    places: Option<Places>,
+    in_game: InGame,
     channels: Vec<String>,
 }
 
@@ -272,7 +285,8 @@ impl Follower {
             earlier: Earlier::new(),
             said: Said::default(),
             flown: Flown::new(),
-            positions: Vec::new(),
+            places: None,
+            in_game: InGame::default(),
             channels: Vec::new(),
         }
     }
@@ -359,6 +373,29 @@ impl Follower {
             Some(theirs.place(theirs.home?)?.1)
         };
         jumps.wormholes(moves, since, now, first, home)
+    }
+
+    /// Where the characters are, by what `poll` just read of Local's logs, if
+    /// that changed. `clients`: those open, if they can be seen.
+    fn moved(&mut self, at: Instant, clients: impl FnOnce() -> Option<Clients>) -> Option<Places> {
+        let universe = eve_data::universe();
+        let last: Vec<(String, usize)> = positions::since_downtime(&self.tracker)
+            .into_iter()
+            .filter_map(|(name, system)| Some((name, universe.find(&system)?)))
+            .collect();
+        if !last.is_empty() {
+            self.in_game.look(at, clients);
+        }
+        let there = last.iter().filter(|(name, _)| self.in_game.has(name, at));
+        let places = Places {
+            in_game: there.cloned().collect(),
+            last,
+        };
+        if self.places.as_ref() == Some(&places) {
+            return None;
+        }
+        self.places = Some(places.clone());
+        Some(places)
     }
 
     fn expire_secs(&self) -> u32 {
@@ -489,15 +526,7 @@ impl Follower {
             self.flown = self.state.flown().clone();
             update.flown = Some(self.flown.clone());
         }
-        let universe = eve_data::universe();
-        let positions: Vec<(String, usize)> = positions::current(&mut self.tracker)
-            .into_iter()
-            .filter_map(|(name, system)| Some((name, universe.find(&system)?)))
-            .collect();
-        if positions != self.positions {
-            self.positions = positions;
-            update.positions = Some(self.positions.clone());
-        }
+        self.tracker.poll();
         let channels = self.logs.channels();
         if channels != self.channels {
             self.channels = channels;
@@ -657,6 +686,49 @@ mod tests {
         last.push(("10:01:30", "HED-GP"));
         local("080000", &last);
         assert_eq!(jumped(now + 60), [("HED-GP".to_string(), now + 30)]);
+    }
+
+    #[test]
+    fn whoever_logs_in_again_is_where_the_new_log_says() {
+        let dir = crate::test_dir::TestDir::new();
+        // Later than any downtime there was.
+        let local = |day: u32, system: &str| {
+            let text = format!(
+                "\r\n  Channel Name:    Local\r\n  Listener:        Ana Prime\r\n\u{feff}[ \
+                 2099.01.0{day} 12:00:00 ] EVE System > Channel changed to Local : {system}\r\n"
+            );
+            let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            std::fs::write(dir.join(format!("Local_2099010{day}_120000_1.txt")), bytes).unwrap();
+        };
+        let settings = Settings::default();
+        let mut follower = Follower::new(dir.to_path_buf(), settings, Scans::default());
+        let start = Instant::now();
+        let mut look = |secs, open: bool| {
+            follower.poll(now(), &[], |_: &[String]| read::Names::new());
+            let characters = open.then(|| "Ana Prime".to_string()).into_iter().collect();
+            let clients = Clients {
+                characters,
+                hidden: false,
+            };
+            let places = follower.moved(start + Duration::from_secs(secs), || Some(clients))?;
+            let names = |all: Vec<(String, usize)>| -> Vec<&str> {
+                let name = |(_, s): (String, usize)| &*eve_data::universe().systems[s].name;
+                all.into_iter().map(name).collect()
+            };
+            Some((names(places.in_game), names(places.last)))
+        };
+        assert_eq!(
+            look(0, false),
+            Some((vec![], vec![])),
+            "nobody, to begin with"
+        );
+        local(1, "Jita");
+        assert_eq!(look(2, true), Some((vec!["Jita"], vec!["Jita"])));
+        assert_eq!(look(4, false), None);
+        assert_eq!(look(8, false), Some((vec![], vec!["Jita"])));
+        assert_eq!(look(10, false), None);
+        local(2, "HED-GP");
+        assert_eq!(look(12, true), Some((vec!["HED-GP"], vec!["HED-GP"])));
     }
 
     #[test]

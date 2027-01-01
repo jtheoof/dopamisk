@@ -121,8 +121,8 @@ enum Removed {
 struct Known {
     characters: Vec<String>,
     main: Option<String>,
-    /// Those in the game.
-    positions: Rc<Vec<(String, usize)>>,
+    /// Those in the game since the last downtime.
+    places: Rc<Vec<(String, usize)>>,
 }
 
 /// What the screen shows.
@@ -603,7 +603,7 @@ impl Alerts {
         let known = Known {
             characters: config.characters.clone(),
             main: config.main_character.clone(),
-            positions: self.shared.intel.read(cx).positions.clone(),
+            places: self.shared.intel.read(cx).last_places.clone(),
         };
         if self.known.as_ref() == Some(&known) {
             return;
@@ -612,7 +612,7 @@ impl Alerts {
         let mut names: HashSet<String> = listed.cloned().collect();
         let accounts = self.shared.accounts(cx).unwrap_or_default();
         names.extend(accounts.list.into_iter().flat_map(|a| a.characters));
-        names.extend(known.positions.iter().map(|(name, _)| name.clone()));
+        names.extend(known.places.iter().map(|(name, _)| name.clone()));
         self.known = Some(known);
         self.engine.mine.clone_from(&names);
         #[cfg(unix)]

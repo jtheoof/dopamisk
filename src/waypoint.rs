@@ -10,6 +10,8 @@
 use crate::eve_api::in_parallel;
 use crate::eve_data;
 use crate::eve_login::{Known, Logins, Problem, Use};
+use crate::eve_match::running_client_pids;
+use crate::intel::positions::Clients;
 use crate::window_manager::WindowManager;
 use std::sync::{Arc, OnceLock};
 
@@ -101,6 +103,30 @@ pub fn open_clients() -> Option<Vec<String>> {
 pub fn clients() -> anyhow::Result<Vec<String>> {
     let clients = windows()?.get_eve_windows()?;
     Ok(clients.into_iter().map(|w| w.title).collect())
+}
+
+/// The same, with whether there may be more than those, see [`Clients::seen`].
+pub fn seen_clients() -> Option<Clients> {
+    let running = || running_client_pids().len();
+    Some(Clients::seen(clients().ok()?, sees_all(), running))
+}
+
+/// Whether [`clients`] lists the windows of Wayland too, where there are any.
+#[cfg(unix)]
+fn sees_all() -> bool {
+    use crate::window_manager::{
+        detect_display_server, detect_wayland_compositor, DisplayServer, WaylandCompositor,
+    };
+    detect_display_server() == DisplayServer::X11
+        || matches!(
+            detect_wayland_compositor(),
+            WaylandCompositor::Hyprland | WaylandCompositor::Sway
+        )
+}
+
+#[cfg(not(unix))]
+fn sees_all() -> bool {
+    true
 }
 
 fn windows() -> anyhow::Result<&'static Arc<dyn WindowManager>> {

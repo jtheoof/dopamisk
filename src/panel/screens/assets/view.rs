@@ -385,11 +385,11 @@ impl AssetsView {
         let sort = state.choices.sort;
         let mut owners = state.tree.owners.clone();
         self.shared.lineup.read(cx).order.sort(&mut owners, |n| n);
-        let positions = self.shared.intel.read(cx).positions.clone();
+        let places = self.shared.intel.read(cx).last_places.clone();
         let owner = state.choices.owner.clone();
         self.owner = owner.filter(|o| owners.contains(o) && !self.everyone);
         let from = state.choices.from.clone();
-        self.from = from.filter(|from| positions.iter().any(|(name, _)| name == from));
+        self.from = from.filter(|from| places.iter().any(|(name, _)| name == from));
         let named = |first: &'static str, before: &str, names: Vec<String>| {
             let mut choices = vec![Choice::new(None, first)];
             let name = |n: String| Choice::new(Some(n.clone()), format!("{before}{n}"));
@@ -398,7 +398,7 @@ impl AssetsView {
         };
         let owners = named("All Characters", "", owners);
         self.owners.set(owners, Some(&self.owner), window, cx);
-        let names = positions.iter().map(|(name, _)| name.clone()).collect();
+        let names = places.iter().map(|(name, _)| name.clone()).collect();
         let froms = named("From the Nearest", "From ", names);
         self.froms.set(froms, Some(&self.from), window, cx);
         let sorts = vec![
@@ -410,13 +410,14 @@ impl AssetsView {
         self.sorts.set(sorts, Some(&sort), window, cx);
     }
 
-    /// How far each system is from where the user counts.
+    /// How far each system is from where the user counts. Characters who
+    /// logged out count too: their things are as far from them.
     fn jumps(&self, cx: &App) -> Rc<HashMap<usize, u32>> {
         let intel = self.shared.intel.read(cx);
         let Some(from) = &self.from else {
-            return intel.jumps.clone();
+            return intel.last_jumps.clone();
         };
-        let at = intel.positions.iter().find(|(name, _)| name == from);
+        let at = intel.last_places.iter().find(|(name, _)| name == from);
         let at = at.map(|(_, system)| *system);
         Rc::new(eve_data::universe().jumps(at, u32::MAX))
     }

@@ -40,6 +40,8 @@ pub enum Reading {
     Done,
 }
 
+type Placed = (Rc<Vec<(String, usize)>>, Rc<HashMap<usize, u32>>);
+
 #[derive(Default)]
 pub struct Intel {
     /// The intel channels' messages, the oldest first.
@@ -54,11 +56,17 @@ pub struct Intel {
     pub said: Rc<Said>,
     /// The last ship each pilot was seen in: only a hint of what they fly.
     pub flown: Rc<Flown>,
-    /// Where each character is, in the order of the Characters page.
+    /// Where each character in the game is, in the order of the Characters
+    /// page.
     pub positions: Rc<Vec<(String, usize)>>,
+    /// The same for all who were in the game since the last downtime: who
+    /// logged out is where they did. For what isn't about now.
+    pub last_places: Rc<Vec<(String, usize)>>,
     order: Order,
     /// Jumps from the nearest character to each system it can reach.
     pub jumps: Rc<HashMap<usize, u32>>,
+    /// The same from `last_places`.
+    pub last_jumps: Rc<HashMap<usize, u32>>,
     /// The channels there are logs of, to choose from.
     pub channels: Rc<Vec<String>>,
     /// Whether the channels were read.
@@ -227,11 +235,9 @@ impl Intel {
         if let Some(flown) = update.flown {
             self.flown = Rc::new(flown);
         }
-        if let Some(mut positions) = update.positions {
-            self.order.sort(&mut positions, |(name, _)| name);
-            let from = positions.iter().map(|&(_, system)| system);
-            self.jumps = Rc::new(eve_data::universe().jumps(from, u32::MAX));
-            self.positions = Rc::new(positions);
+        if let Some(places) = update.places {
+            (self.positions, self.jumps) = self.placed(places.in_game);
+            (self.last_places, self.last_jumps) = self.placed(places.last);
         }
         if let Some(channels) = update.channels {
             self.channels = Rc::new(channels);
@@ -245,12 +251,26 @@ impl Intel {
 
     pub fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
         self.order = order;
-        let mut positions = self.positions.to_vec();
-        self.order.sort(&mut positions, |(name, _)| name);
-        if *self.positions != positions {
-            self.positions = Rc::new(positions);
+        let mut changed = false;
+        for places in [&mut self.positions, &mut self.last_places] {
+            let mut sorted = places.to_vec();
+            self.order.sort(&mut sorted, |(name, _)| name);
+            if **places != sorted {
+                *places = Rc::new(sorted);
+                changed = true;
+            }
+        }
+        if changed {
             cx.notify();
         }
+    }
+
+    /// `places` in order, and the jumps from the nearest.
+    fn placed(&self, mut places: Vec<(String, usize)>) -> Placed {
+        self.order.sort(&mut places, |(name, _)| name);
+        let from = places.iter().map(|&(_, system)| system);
+        let jumps = eve_data::universe().jumps(from, u32::MAX);
+        (Rc::new(places), Rc::new(jumps))
     }
 
     /// From when on a wormhole counts, in Unix time.

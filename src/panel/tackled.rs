@@ -172,9 +172,10 @@ impl Tackled {
     }
 
     /// Where `pilot`, one of mine, is, as an index in the universe's systems.
+    /// Without their client, it's where they were: the ship may still be there.
     pub fn place_of(&self, pilot: &str, cx: &App) -> Option<usize> {
-        let positions = &self.intel.read(cx).positions;
-        let there = positions.iter().find(|(name, _)| name == pilot)?;
+        let places = &self.intel.read(cx).last_places;
+        let there = places.iter().find(|(name, _)| name == pilot)?;
         Some(there.1)
     }
 
