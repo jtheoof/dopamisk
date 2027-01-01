@@ -9,14 +9,19 @@
 use crate::dscan_site::{Link, Scan};
 use crate::eve_api::{is_pilot_name, Activity, Pilot};
 use crate::eve_data::{self, words::is_word};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// The most words one thing takes.
 const MAX_WORDS: usize = 5;
-/// With more unfinished ways to read a message than this, it isn't
-/// intel: it's left as plain text.
-const MAX_UNFINISHED: usize = 1000;
+/// The most ways to read a message up to some word that are followed: of more,
+/// those that make the most of it. What's written is a stranger's, and the
+/// ways double with each name.
+const MAX_WAYS: usize = 25;
+/// A message of more words than EVE's chat can send isn't read.
+const MOST_WORDS: usize = 500;
 
 /// Who the names in a message belong to, as `Api::pilots` answers.
 pub type Names = HashMap<String, Option<Pilot>>;
@@ -127,6 +132,72 @@ impl Part {
     }
 }
 
+/// What the parts of a way are worth so far, what counts most first.
+type Promise = [usize; 5];
+
+fn add(a: Promise, b: Promise) -> Promise {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+/// How many parts at the end of a way may still be joined with what comes.
+const JOINED: usize = 4;
+
+/// A way to read the message up to some word. Ways share their beginnings:
+/// with hundreds of words, each would be long.
+#[derive(Debug, Clone, Default)]
+struct Way {
+    /// The parts that nothing changes any more, the last one first...
+    first: Option<Rc<Before>>,
+    /// ...what tells them from others, and what they're worth.
+    hash: u64,
+    promise: Promise,
+    last: Vec<Part>,
+}
+
+#[derive(Debug)]
+struct Before {
+    part: Part,
+    before: Option<Rc<Before>>,
+}
+
+impl Way {
+    /// Nothing changes `part`, the one after `first`, any more.
+    fn leave(&mut self, part: Part, promise: impl Fn(&Part) -> Promise) {
+        self.hash = hash(&(self.hash, &part));
+        self.promise = add(self.promise, promise(&part));
+        let before = self.first.take();
+        self.first = Some(Rc::new(Before { part, before }));
+    }
+
+    fn parts(self) -> Vec<Part> {
+        let mut parts = Vec::new();
+        let mut next = self.first.as_ref();
+        while let Some(this) = next {
+            parts.push(this.part.clone());
+            next = this.before.as_ref();
+        }
+        parts.reverse();
+        parts.extend(self.last);
+        parts
+    }
+}
+
+/// By one at a time: a long way would overflow the stack.
+impl Drop for Before {
+    fn drop(&mut self) {
+        let mut next = self.before.take();
+        while let Some(mut this) = next.and_then(Rc::into_inner) {
+            next = this.before.take();
+        }
+    }
+}
+
+fn hash(of: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    of.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// A part whose kind is settled.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Settled {
@@ -173,8 +244,15 @@ fn question(text: &str) -> Option<Question> {
 
 /// 1 to 99.
 fn number(text: &str) -> Option<u32> {
+    people(text).filter(|n| *n < 100)
+}
+
+/// 1 to 999: so many may be in Local.
+fn people(text: &str) -> Option<u32> {
     let digits = !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit());
-    text.parse().ok().filter(|n| digits && (1..100).contains(n))
+    text.parse()
+        .ok()
+        .filter(|n| digits && (1..1000).contains(n))
 }
 
 /// "3x", "3*", "x3" or "*3".
@@ -196,15 +274,16 @@ fn ship_count(word: &str) -> Option<u32> {
 fn count(text: &str) -> Option<Kind> {
     let more = (text.strip_prefix('+').map(str::trim_start))
         .or_else(|| text.strip_suffix('+').map(str::trim_end));
-    if let Some(count) = more.and_then(number) {
+    if let Some(count) = more.and_then(people) {
         return Some(Kind::Count { count, more: true });
     }
     let all = text.strip_prefix('=').or_else(|| {
         let (n, who) = text.split_once(' ')?;
         let who = who.to_lowercase();
-        matches!(who.as_str(), "neuts" | "neut" | "reds" | "hostiles").then_some(n)
+        let counted = ["neuts", "neut", "reds", "hostiles", "hostile"];
+        counted.contains(&who.as_str()).then_some(n)
     });
-    let count = all.and_then(number).or_else(|| times(text))?;
+    let count = all.and_then(people).or_else(|| times(text))?;
     Some(Kind::Count { count, more: false })
 }
 
@@ -253,14 +332,12 @@ pub fn read(text: &str, regions: &[String], names: &Names) -> Vec<Token> {
         regions,
         names,
     };
-    let best = match reader.ways() {
-        Some(ways) if !ways.is_empty() => reader.best(ways),
-        _ => {
-            let kind = None;
-            let text = text.to_string();
-            return vec![Token { text, kind }];
-        }
-    };
+    if reader.words.len() > MOST_WORDS {
+        let kind = None;
+        let text = text.to_string();
+        return vec![Token { text, kind }];
+    }
+    let best = reader.best(reader.ways());
     let tokens = best
         .into_iter()
         .map(|t| {
@@ -501,59 +578,96 @@ impl Reader<'_> {
         }
     }
 
-    /// Every way to read the message, or None if there are too many.
-    fn ways(&self) -> Option<HashSet<Vec<Settled>>> {
-        let mut parts: HashMap<(usize, usize), Part> = HashMap::new();
-        let mut done: Vec<Vec<Part>> = Vec::new();
-        let mut queue: VecDeque<Vec<Part>> = VecDeque::from([Vec::new()]);
-        let mut queued: HashSet<Vec<Part>> = HashSet::new();
-        while let Some(way) = queue.pop_front() {
-            if queue.len() > MAX_UNFINISHED {
-                return None;
-            }
-            queued.remove(&way);
-            let start = way.last().map_or(0, |p| p.end);
-            let mut next: Vec<Vec<Part>> = Vec::new();
+    /// The ways to read the message: all of them, or the most promising if
+    /// there are many.
+    fn ways(&self) -> Vec<Vec<Settled>> {
+        let end = self.words.len();
+        // Those that got as far as each word, in the order they were found.
+        let mut ways: Vec<Vec<Way>> = vec![Vec::new(); end + 1];
+        ways[0].push(Way::default());
+        for start in 0..end {
+            let here = self.most_promising(std::mem::take(&mut ways[start]));
             if self.words[start].is_empty() {
                 // The second space after a link.
-                let mut way = way;
-                if let Some(last) = way.last_mut() {
-                    last.link = true;
-                }
-                way.push(Part {
-                    start,
-                    end: start + 1,
-                    kinds: Vec::new(),
-                    link: false,
-                });
-                next.push(way);
-            } else {
-                for end in start + 1..=self.words.len().min(start + MAX_WORDS) {
-                    if self.words[end - 1].is_empty() {
-                        break;
+                for mut way in here {
+                    if let Some(last) = way.last.last_mut() {
+                        last.link = true;
                     }
-                    let part = parts
-                        .entry((start, end))
-                        .or_insert_with(|| self.part(start, end));
-                    let mut way = way.clone();
-                    way.push(part.clone());
-                    self.join(&mut way);
-                    next.push(way);
+                    way.last.push(Part {
+                        start,
+                        end: start + 1,
+                        kinds: Vec::new(),
+                        link: false,
+                    });
+                    ways[start + 1].push(way);
                 }
+                continue;
             }
-            for way in next {
-                if way.last().is_some_and(|p| p.end == self.words.len()) {
-                    done.push(way);
-                } else if queued.insert(way.clone()) {
-                    queue.push_back(way);
+            for end in start + 1..=end.min(start + MAX_WORDS) {
+                if self.words[end - 1].is_empty() {
+                    break;
+                }
+                let part = self.part(start, end);
+                for way in &here {
+                    let mut way = way.clone();
+                    way.last.push(part.clone());
+                    self.join(&mut way.last);
+                    ways[end].push(way);
                 }
             }
         }
-        let ways = done.into_iter().map(|mut way| {
+        let done = self.most_promising(std::mem::take(&mut ways[end]));
+        let mut seen = HashSet::new();
+        let ways = done.into_iter().map(|way| {
+            let mut way = way.parts();
             self.drop_unlikely_pilots(&mut way);
             self.settle(way)
         });
-        Some(ways.collect())
+        ways.filter(|way| seen.insert(way.clone())).collect()
+    }
+
+    /// Each of `ways` once, and of too many those that [`Reader::best`] would
+    /// take first if the message ended there.
+    fn most_promising(&self, mut ways: Vec<Way>) -> Vec<Way> {
+        let mut seen = HashSet::with_capacity(ways.len());
+        ways.retain_mut(|way| {
+            while way.last.len() > JOINED {
+                let part = way.last.remove(0);
+                way.leave(part, |p| self.promise(p));
+            }
+            seen.insert(hash(&(way.hash, &way.last)))
+        });
+        if ways.len() > MAX_WAYS {
+            ways.sort_by_cached_key(|way| {
+                let last = way.last.iter().map(|p| self.promise(p));
+                std::cmp::Reverse(last.fold(way.promise, add))
+            });
+            ways.truncate(MAX_WAYS);
+        }
+        ways
+    }
+
+    /// What `part` is worth, in the order of [`Reader::best`]: whether it's a
+    /// kill or was a link, and how much of the message is known by it, is a
+    /// ship or is a question.
+    fn promise(&self, part: &Part) -> Promise {
+        let text = self.part_text(part);
+        if matches!(part.kinds[..], [Kind::Question(_)]) {
+            return [0, 0, 0, 0, text.len()];
+        }
+        let counts = |kind: &Kind| match kind {
+            Kind::Pilot(_) => {
+                let pilot = self.pilot(text.strip_suffix('*').unwrap_or(&text));
+                pilot.is_some_and(|p| p.activity != Activity::Dormant)
+            }
+            _ => true,
+        };
+        if !part.kinds.iter().any(counts) {
+            return Promise::default();
+        }
+        let is_kill = matches!(part.kinds[..], [Kind::Kill { .. }]);
+        let ship = if part.has_ship() { text.len() } else { 0 };
+        [is_kill.into(), part.link.into(), text.len(), ship, 0]
     }
 
     /// Make one part of the last ones where they belong together.
@@ -790,8 +904,7 @@ impl Reader<'_> {
 
     /// The best way to read the message: each rule keeps those that do
     /// best by it, and leaves the rest to the next.
-    fn best(&self, ways: HashSet<Vec<Settled>>) -> Vec<Settled> {
-        let mut ways: Vec<Vec<Settled>> = ways.into_iter().collect();
+    fn best(&self, mut ways: Vec<Vec<Settled>>) -> Vec<Settled> {
         // The same message always reads the same.
         ways.sort_by_cached_key(|way| way.iter().map(|t| (t.start, t.end)).collect::<Vec<_>>());
         let len = |t: &Settled| self.text(t.start, t.end).len();
@@ -961,6 +1074,10 @@ mod tests {
                 "{1 Drake Navy Issue} and {1 Drake Navy Issue}",
             ),
             ("12 hostiles 36N-HZ", "=12 [36N-HZ]"),
+            ("HED-GP  1 hostile", "[HED-GP] =1"),
+            ("HED-GP  120 hostiles", "[HED-GP] =120"),
+            ("HED-GP  Bob  +120", "[HED-GP] <Bob> +120"),
+            ("HED-GP  2 on grid", "[HED-GP] 2 on grid"),
             ("36n 10+", "[36N-HZ] +10"),
             ("gate camp hed, bubbles", "GateCamp [HED-GP] Bubbles"),
             ("Bob jumped HED-GP", "<Bob> To(HED-GP)"),
@@ -1019,6 +1136,27 @@ mod tests {
         assert_eq!(said("HED-GP at gate"), "[HED-GP] at gate");
         // But a name of plain words is one when linked or written so.
         assert_eq!(said("Moon Child  HED-GP"), "<Moon Child> [HED-GP]");
+    }
+
+    #[test]
+    fn long_lists_are_read_to_the_end() {
+        let pairs = [
+            ("Ana Prime", "<Ana Prime>"),
+            ("Stabber Fleet Issue", "{1 Stabber Fleet Issue}"),
+            ("Zo'e de-Lune Xqz", "<Zo'e de-Lune Xqz>"),
+            ("Sabre", "{1 Sabre}"),
+        ];
+        for space in ["  ", " "] {
+            let all = || (0..40).map(|i| pairs[i % pairs.len()]);
+            let text: Vec<&str> = all().map(|(text, _)| text).collect();
+            let read: Vec<&str> = all().map(|(_, read)| read).collect();
+            let text = format!("HED-GP{space}{}{space}+7", text.join(space));
+            assert_eq!(said(&text), format!("[HED-GP] {} +7", read.join(" ")));
+        }
+        // No chat message has so many words.
+        let long = "HED ".repeat(MOST_WORDS);
+        let tokens = read(&long, &["Catch".into()], &names());
+        assert_eq!((tokens.len(), &tokens[0].text), (1, &long));
     }
 
     #[test]
