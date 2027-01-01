@@ -52,6 +52,14 @@ pub struct Judge {
 }
 
 impl Judge {
+    /// An alert that's off has no pause any more: on again, it tells at once.
+    pub fn forget_what_is_off(&mut self, settings: &AlertSettings) {
+        let is_on = |rule: &Rule, watch| settings.threats(watch).any(|r| r == rule);
+        self.rests.retain(|(rule, watch, ..)| is_on(rule, *watch));
+        let sounds = |watch| settings.threats(watch).next().is_some();
+        self.sounded = self.sounded.take().filter(|(_, _, of, _)| sounds(*of));
+    }
+
     /// A threat was seen by `watch` at these places: one it isn't news for
     /// is enough to tell of it. `no_rats`: it's for the rules that leave them
     /// out, and not for the others.

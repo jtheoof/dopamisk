@@ -23,29 +23,6 @@ pub const HOLD: Duration = Duration::from_secs(2);
 /// How long a lower count must hold before it becomes the baseline.
 pub const SETTLE: Duration = Duration::from_secs(30);
 
-/// For so long after the alerts are turned on again, who's there is taken
-/// for who was: until every client was captured, and its count looks back.
-const BACK: Duration = HOLD.saturating_add(Duration::from_secs(1));
-
-/// Whether who's there is only the baseline, as the alerts were off. The
-/// counts from before that are too old to tell who came since.
-#[derive(Debug, Default)]
-pub struct Baseline {
-    off: bool,
-    since: Option<Instant>,
-}
-
-impl Baseline {
-    /// `on`: whether the alerts are.
-    pub fn is_taken(&mut self, on: bool, now: Instant) -> bool {
-        if on && self.off {
-            self.since = Some(now);
-        }
-        self.off = !on;
-        on && self.since.is_some_and(|since| now < since + BACK)
-    }
-}
-
 /// A client's recent threat counts, with when they were seen.
 #[derive(Debug, Default)]
 pub struct Samples(VecDeque<(Instant, u32)>);
@@ -174,52 +151,6 @@ mod tests {
             .iter()
             .map(|a| (a.place.as_str(), a.threats))
             .collect()
-    }
-
-    #[test]
-    fn who_is_there_when_the_alerts_come_back_is_no_news() {
-        use super::super::grid_alerts;
-        // What Local and the overview of a client tell of, a second each.
-        let mut baseline = Baseline::default();
-        let (mut local, mut grid) = (Alerts::default(), grid_alerts::Alerts::default());
-        let mut tell = |second: u64, on: bool, seen: Option<u32>| {
-            let quiet = baseline.is_taken(on, at(second));
-            if !on {
-                return (0, 0);
-            }
-            let there = [client("A", Some("HED-GP"), seen)];
-            let entries = [grid_alerts::Client {
-                character: "A".into(),
-                system: Some("HED-GP".into()),
-                tab: Some("Combat".into()),
-                entries: seen.map(grid_alerts::Count::untold),
-            }];
-            let told = local.update(&there, at(second)).len();
-            let told = (told, grid.update(&entries, at(second)).len());
-            if quiet {
-                (0, 0)
-            } else {
-                told
-            }
-        };
-        // From the start they alert.
-        assert_eq!(tell(0, true, Some(1)), (1, 1));
-        // Off for ten minutes, while two more came. The clients' first
-        // frames take a while.
-        for second in 10..610 {
-            tell(second, false, None);
-        }
-        assert_eq!(tell(610, true, None), (0, 0));
-        assert_eq!(tell(611, true, Some(2)), (0, 0));
-        for second in 612..700 {
-            assert_eq!(tell(second, true, Some(3)), (0, 0), "{second}");
-        }
-        assert_eq!(tell(700, true, Some(4)), (1, 1));
-        // The same when Dopamisk starts with them off.
-        let mut baseline = Baseline::default();
-        assert!(!baseline.is_taken(false, at(0)));
-        assert!(baseline.is_taken(true, at(5)));
-        assert!(!baseline.is_taken(true, at(8)));
     }
 
     #[test]
