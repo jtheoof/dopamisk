@@ -10,7 +10,7 @@ use crate::alerts::rules::{Area, Cause, Rule, Sovereignty, TimerEvent, When};
 use crate::eve_data;
 use crate::notifications::{Nearest, Notification, Origin};
 use crate::sovereignty::book::Change;
-use crate::sovereignty::timer::{left, nodes, Timer, Told};
+use crate::sovereignty::timer::{clock, left, nodes, Timer, Told};
 use std::collections::HashMap;
 
 /// For how long a rule about some alliances waits for a defender's name, in
@@ -368,13 +368,7 @@ fn title(event: TimerEvent, timer: &Timer, now: i64) -> String {
 
 /// "20:10 EVE time", with its date if that's another day.
 pub fn starts(timer: &Timer, now: i64) -> String {
-    use crate::clock::{day, LocalTime};
-    let at = LocalTime::from_secs(timer.start);
-    let clock = format!("{:02}:{:02} EVE time", at.hour, at.minute);
-    match day(timer.start) == day(now) {
-        true => clock,
-        false => format!("{} {clock}", day(timer.start)),
-    }
+    format!("{} EVE time", clock(timer.start, now))
 }
 
 /// Never who won or who attacks: EVE doesn't tell.

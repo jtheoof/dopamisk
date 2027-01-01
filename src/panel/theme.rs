@@ -358,6 +358,13 @@ pub mod size {
     /// useful, 720, a popup still fits beside it: one with a pilot's ship
     /// (`MAP_POPUP_WIDE`) is no wider than that then.
     pub const MAP_HISTORY: Pixels = px(320.);
+    /// The sovereignty timers, with room: the longest region's name between
+    /// a system and "Defender 74%", and a long alliance name beside a date.
+    /// On a narrow map they're as wide as the intel.
+    pub const MAP_TIMERS: Pixels = px(448.);
+    /// "100 jumps" at the end of a row, and "12 j" in a narrow one.
+    pub const MAP_JUMPS: Pixels = px(64.);
+    pub const MAP_JUMPS_SHORT: Pixels = px(32.);
     /// The popup over a system with intel: a row, the pictures, tags, how
     /// long ago, how dangerous and the ticker in it.
     pub const MAP_POPUP: Pixels = px(380.);

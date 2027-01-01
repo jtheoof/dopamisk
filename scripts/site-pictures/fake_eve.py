@@ -51,7 +51,7 @@ pilots = None
 if os.environ.get("THEME") == "scanner":
     import local as pilots
 held = None
-if os.environ.get("THEME") == "sovereignty":
+if os.environ.get("THEME") in ("sovereignty", "timers"):
     import sovereignty as held
 projects = None
 if os.environ.get("THEME") == "opportunities":

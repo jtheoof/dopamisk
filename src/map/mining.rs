@@ -1,7 +1,7 @@
 //! The map's Mining colours: where there's something to mine, where all is
 //! mined out, and what's said of it by a system's name.
 
-use super::colors::{Hollow, Inside, Note, Painted, AVAILABLE, MINED};
+use super::colors::{Inside, Note, Painted, AVAILABLE, MINED};
 use crate::clock::ago;
 use crate::eve_data;
 use crate::mining::book::{Back, Now, Site, Source};
@@ -56,8 +56,7 @@ pub fn paint(sites: &Sites, filter: Filter, systems: usize, shown: &[usize]) -> 
     let mut painted = Painted {
         systems: vec![None; systems],
         inside: vec![None; systems],
-        legend: Vec::new(),
-        hollow: Hollow::default(),
+        ..Painted::default()
     };
     let mut hollow = HashSet::new();
     for (&system, sites) in sites {

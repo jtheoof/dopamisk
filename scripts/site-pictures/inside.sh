@@ -193,6 +193,20 @@ if [ "${THEME:-}" = sovereignty ]; then
     shot map-filter "$W"
     exit
 fi
+if [ "${THEME:-}" = timers ]; then
+    log_in
+    panel
+    # Soon after the map has the timers: pictures that can't be had in the box
+    # keep Dopamisk from asking EVE for a while, and the list says so.
+    open 78 Map
+    size "$W" 1200 760
+    click 230 250 "$W"
+    # Off the rows: the one under the pointer is lit.
+    click 1190 20 "$W" 0
+    sleep 2
+    shot map-timers "$W"
+    exit
+fi
 if [ "${THEME:-}" = opportunities ]; then
     python3 -I /kit/opportunities.py "$HOME/.cache/dopamisk/pictures"
     panel

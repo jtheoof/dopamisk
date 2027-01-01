@@ -4,6 +4,7 @@
 //! points. The defender starts with 60%, keeps the hub at 100%, and loses it
 //! at 0%.
 
+use crate::clock::{day, LocalTime};
 use crate::eve_data::universe::Universe;
 use crate::eve_notifications::message::unix_time;
 use serde::{Deserialize, Serialize};
@@ -157,6 +158,16 @@ pub fn left(secs: i64) -> String {
         (0, h, m) => format!("{h}h {m}m"),
         (d, 0, _) => format!("{d}d"),
         (d, h, _) => format!("{d}d {h}h"),
+    }
+}
+
+/// "20:10" in EVE's time, with its date if that's another day.
+pub fn clock(secs: i64, now: i64) -> String {
+    let at = LocalTime::from_secs(secs);
+    let clock = format!("{:02}:{:02}", at.hour, at.minute);
+    match day(secs) == day(now) {
+        true => clock,
+        false => format!("{} {clock}", day(secs)),
     }
 }
 

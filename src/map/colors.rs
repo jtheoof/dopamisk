@@ -7,6 +7,7 @@ use super::status::{Activity, Holder, Status};
 use crate::eve_data::universe::Universe;
 use crate::mining::settings::Filter;
 use crate::scanner::thousands;
+use crate::sovereignty::timer::{left, Timer};
 use std::collections::{HashMap, HashSet};
 
 /// What systems are coloured by.
@@ -19,6 +20,9 @@ pub enum Mode {
     Pods,
     NpcKills,
     Sovereignty,
+    /// Where its timers are, instead of who holds what: while they're
+    /// listed. Not a filter of its own.
+    Timers,
     Mining,
     JumpRange,
 }
@@ -52,9 +56,9 @@ impl Mode {
             Mode::Kills => "kills",
             Mode::Pods => "capsules kills",
             Mode::NpcKills => "rats ratting",
-            Mode::Sovereignty => "alliances holders",
+            Mode::Sovereignty => "alliances holders timers contested campaigns fights hubs entosis",
             Mode::Mining => "ore ice belts",
-            Mode::Security | Mode::JumpRange => "",
+            Mode::Timers | Mode::Security | Mode::JumpRange => "",
         }
     }
 
@@ -67,6 +71,7 @@ impl Mode {
             Mode::Pods => "Pods Destroyed (Last Hour)",
             Mode::NpcKills => "NPC Kills (Last Hour)",
             Mode::Sovereignty => "Sovereignty",
+            Mode::Timers => "Sovereignty Timers",
             Mode::Mining => "Mining",
             Mode::JumpRange => "Jump Range",
         }
@@ -82,8 +87,17 @@ impl Mode {
             Mode::Pods => "pods",
             Mode::NpcKills => "npc-kills",
             Mode::Sovereignty => "sovereignty",
+            Mode::Timers => "sovereignty-timers",
             Mode::Mining => "mining",
             Mode::JumpRange => "jump-range",
+        }
+    }
+
+    /// The filter it belongs to.
+    pub fn filter(self) -> Mode {
+        match self {
+            Mode::Timers => Mode::Sovereignty,
+            mode => mode,
         }
     }
 
@@ -102,7 +116,7 @@ impl Mode {
     pub fn needs_status(self) -> bool {
         !matches!(
             self,
-            Mode::Security | Mode::Hostiles | Mode::Mining | Mode::JumpRange
+            Mode::Security | Mode::Hostiles | Mode::Timers | Mode::Mining | Mode::JumpRange
         )
     }
 
@@ -128,7 +142,10 @@ pub const INKS: [u32; 2] = [0x000000, 0xFFFFFF];
 /// All that a number is ever on.
 #[cfg(test)]
 pub fn filled() -> impl Iterator<Item = u32> {
-    BUSY.into_iter().chain(HOT).chain([AVAILABLE, MINED])
+    BUSY.into_iter()
+        .chain(HOT)
+        .chain([AVAILABLE, MINED])
+        .chain(STARTS)
 }
 
 /// Hostiles, each brighter than the last, so it reads without telling hues
@@ -190,6 +207,41 @@ pub(super) const MINED: u32 = 0x45676F;
 const START: u32 = 0x399AEB;
 const IN_RANGE: u32 = 0x71E754;
 
+/// A timer that starts later, within a day, and within an hour: the sooner,
+/// the brighter. A fight that runs is [`CONTESTED`].
+const STARTS: [u32; 3] = [0x2F5A7A, 0x4C93C8, 0xA5D8FF];
+const STARTS_SAID: [&str; 3] = [
+    "Starts later",
+    "Starts within a day",
+    "Starts within 1 hour",
+];
+
+/// The same words in every legend.
+pub const RUNS_SAID: &str = "Sovereignty fight running";
+
+fn starts_in(timer: &Timer, now: i64) -> usize {
+    match timer.start - now {
+        ..=3600 => 2,
+        3601..=86_400 => 1,
+        _ => 0,
+    }
+}
+
+pub fn timer_color(timer: &Timer, now: i64) -> u32 {
+    match timer.is_running(now) {
+        true => CONTESTED,
+        false => STARTS[starts_in(timer, now)],
+    }
+}
+
+/// The sovereignty timers, who defends by their IDs, and the time.
+#[derive(Clone, Copy, Default)]
+pub struct Contested<'a> {
+    pub timers: &'a [Timer],
+    pub names: Option<&'a HashMap<u64, String>>,
+    pub now: i64,
+}
+
 /// Everything a system's colour may depend on.
 pub struct Inputs<'a> {
     pub data: &'a Universe,
@@ -202,6 +254,7 @@ pub struct Inputs<'a> {
     /// The ores there's a picture of: one that's available has that instead
     /// of words by its system's name.
     pub pictured: &'a [u32],
+    pub contested: Contested<'a>,
 }
 
 /// What's in a system's circle, once that's big enough.
@@ -210,6 +263,36 @@ pub enum Inside {
     Count(u32),
     /// Its logo.
     Holder(Holder),
+    /// A fight starts in so many seconds.
+    Starts(i64),
+    /// It runs: the defender's share in percent, if EVE says.
+    Runs(Option<u32>),
+}
+
+impl Inside {
+    pub fn of_timer(timer: &Timer, now: i64) -> Inside {
+        match timer.is_running(now) {
+            true => Inside::Runs(timer.score_at(now)),
+            false => Inside::Starts(timer.start - now),
+        }
+    }
+
+    pub fn is_timer(self) -> bool {
+        matches!(self, Inside::Starts(_) | Inside::Runs(_))
+    }
+
+    /// What's in the circle of a timer: the first of these that fits.
+    pub fn timer_words(self) -> Vec<String> {
+        match self {
+            Inside::Starts(secs) => vec![match (secs.max(1) + 59) / 60 {
+                minutes @ ..60 => format!("{minutes}m"),
+                minutes @ ..6000 => format!("{}h", minutes / 60),
+                minutes => format!("{}d", minutes / 1440),
+            }],
+            Inside::Runs(Some(score)) => vec![format!("{score}%"), score.to_string()],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// A number in a circle, the first of these that `fits`: whole, in thousands
@@ -241,6 +324,8 @@ pub struct Painted {
     pub inside: Vec<Option<Inside>>,
     pub legend: Vec<(u32, String)>,
     pub hollow: Hollow,
+    /// The constellations where a fight runs: its command nodes are there.
+    pub fights: HashSet<u32>,
 }
 
 /// What isn't known for sure: drawn as a ring instead of a disc.
@@ -263,7 +348,7 @@ impl Painted {
                 systems: all.clone().map(color).collect(),
                 inside: all.map(|i| there(i).map(Inside::Count)).collect(),
                 legend: activity.map_or(Vec::new(), |_| steps(&from, &colors)),
-                hollow: Hollow::default(),
+                ..Painted::default()
             };
         }
         let tenths = |&i: &usize| {
@@ -283,10 +368,14 @@ impl Painted {
                         .collect(),
                     inside: all.map(|i| seen(i).map(Inside::Count)).collect(),
                     legend: steps(&HOSTILES, &HOT),
-                    hollow: Hollow::default(),
+                    ..Painted::default()
                 }
             }
-            Mode::Sovereignty => sovereignty(inputs.status, all.len(), shown),
+            Mode::Timers => timers(inputs, shown),
+            Mode::Sovereignty => Painted {
+                fights: fights(&inputs.contested, inputs.data),
+                ..sovereignty(inputs.status, all.len(), shown)
+            },
             Mode::Mining => mining::paint(inputs.sites, inputs.filter, all.len(), shown),
             Mode::JumpRange => {
                 let color = |i: usize| match inputs.reach {
@@ -412,6 +501,12 @@ fn note(mode: Mode, inputs: &Inputs, system: usize, all: bool) -> Option<String>
                 false => name.clone(),
             })
         }
+        // Else the circle says it.
+        Mode::Timers if all => {
+            let mut timers = inputs.contested.timers.iter();
+            let timer = timers.find(|t| t.system == system)?;
+            Some(timer_says(timer, &inputs.contested))
+        }
         Mode::JumpRange => {
             let far = inputs.reach?.1.get(&system)?;
             Some(format!("{far:.2} ly"))
@@ -460,7 +555,57 @@ fn sovereignty(status: &Status, systems: usize, shown: &[usize]) -> Painted {
         inside: (0..systems)
             .map(|i| holders.get(&i).map(|&h| Inside::Holder(h)))
             .collect(),
-        hollow: Hollow::default(),
+        ..Painted::default()
+    }
+}
+
+/// The constellations where a fight runs.
+fn fights(contested: &Contested, data: &Universe) -> HashSet<u32> {
+    let running = (contested.timers.iter()).filter(|t| t.is_running(contested.now));
+    running
+        .map(|t| data.systems[t.system].constellation)
+        .collect()
+}
+
+/// Those of each system, and a legend of what there is of them on the chart.
+fn timers(inputs: &Inputs, shown: &[usize]) -> Painted {
+    let Contested { timers, now, .. } = inputs.contested;
+    let systems = &inputs.data.systems;
+    let mut painted = Painted {
+        systems: vec![None; systems.len()],
+        inside: vec![None; systems.len()],
+        fights: fights(&inputs.contested, inputs.data),
+        ..Painted::default()
+    };
+    // The first to start has the circle.
+    for timer in timers.iter().rev() {
+        painted.systems[timer.system] = Some(timer_color(timer, now));
+        painted.inside[timer.system] = Some(Inside::of_timer(timer, now));
+    }
+    let there: HashSet<u32> = (shown.iter())
+        .filter_map(|&system| painted.systems[system])
+        .collect();
+    let starts = STARTS.into_iter().zip(STARTS_SAID).rev();
+    painted.legend = starts
+        .filter(|(ink, _)| there.contains(ink))
+        .map(|(ink, said)| (ink, said.to_string()))
+        .collect();
+    let runs = || (CONTESTED, RUNS_SAID.to_string());
+    painted.hollow.legend = there.contains(&CONTESTED).then(runs);
+    painted
+}
+
+/// "Sample Coalition defends in 1d 7h", or its score once it runs.
+fn timer_says(timer: &Timer, contested: &Contested) -> String {
+    let now = contested.now;
+    let name = timer.defender.and_then(|id| contested.names?.get(&id));
+    let (running, score) = (timer.is_running(now), timer.score_at(now));
+    let score = score.map_or(String::new(), |score| format!(", {score}%"));
+    match (name, running) {
+        (Some(name), true) => format!("{name} defends{score}"),
+        (Some(name), false) => format!("{name} defends in {}", left(timer.start - now)),
+        (None, true) => format!("Sovereignty Hub contested{score}"),
+        (None, false) => format!("Sovereignty Hub contested in {}", left(timer.start - now)),
     }
 }
 
@@ -548,6 +693,7 @@ mod tests {
             sites: &Sites::new(),
             filter: Filter::All,
             pictured: &[],
+            contested: Contested::default(),
         };
         Painted::new(mode, &inputs, shown)
     }
@@ -577,6 +723,7 @@ mod tests {
             sites: &Sites::new(),
             filter: Filter::All,
             pictured: &[],
+            contested: Contested::default(),
         };
         let said = |system| note(Mode::Jumps, &inputs, system, true);
         let nine = Some("9 jumps in the last hour".into());
@@ -629,6 +776,7 @@ mod tests {
             sites: &Sites::new(),
             filter: Filter::All,
             pictured: &[],
+            contested: Contested::default(),
         };
         let said = |system| note(Mode::Kills, &inputs, system, true);
         let one = Some("1 ship destroyed in the last hour".into());
@@ -683,6 +831,69 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_has_its_time_then_its_score() {
+        let data = crate::eve_data::universe();
+        let (now, minute) = (1_000_000, 60);
+        let timer = |id, system, minutes: i64, score| Timer {
+            id,
+            system,
+            start: now + minutes * minute,
+            defender: Some(7),
+            score,
+        };
+        let timers = [
+            timer(1, 0, -5, Some(81)),
+            timer(2, 1, -5, None),
+            timer(3, 2, 40, Some(60)),
+            timer(4, 3, 310, Some(60)),
+            timer(5, 4, 1865, Some(60)),
+        ];
+        let names = [(7, "Example Alliance".to_string())].into();
+        let status = Status::default();
+        let inputs = Inputs {
+            data,
+            status: &status,
+            intel: &Layer::new(),
+            reach: None,
+            sites: &Sites::new(),
+            filter: Filter::All,
+            pictured: &[],
+            contested: Contested {
+                timers: &timers,
+                names: Some(&names),
+                now,
+            },
+        };
+        let painted = Painted::new(Mode::Timers, &inputs, &[0, 2, 5]);
+        let [later, day, hour] = STARTS.map(Some);
+        let colors = [Some(CONTESTED), Some(CONTESTED), hour, day, later, None];
+        assert_eq!(painted.systems[..6], colors);
+        let words = |system| painted.inside(system).map(Inside::timer_words);
+        let first = |system| words(system).unwrap().into_iter().next();
+        assert_eq!(words(0).unwrap(), ["81%", "81"]);
+        assert_eq!(first(1), None);
+        assert_eq!([2, 3, 4].map(|s| first(s).unwrap()), ["40m", "5h", "31h"]);
+        // Only what's on the chart.
+        let legend: Vec<&str> = painted.legend.iter().map(|l| l.1.as_str()).collect();
+        assert_eq!(legend, ["Starts within 1 hour"]);
+        assert!(painted.hollow.legend.is_some());
+        let there = [0, 1].map(|s| data.systems[s].constellation);
+        assert_eq!(painted.fights, there.into());
+        // They're lit among the holders too, also before EVE said who.
+        let lit = |mode| Painted::new(mode, &inputs, &[]).fights;
+        assert_eq!(lit(Mode::Sovereignty), there.into());
+        assert!(lit(Mode::Jumps).is_empty());
+        let said = |system| note(Mode::Timers, &inputs, system, true);
+        assert_eq!(said(0).unwrap(), "Example Alliance defends, 81%");
+        assert_eq!(said(1).unwrap(), "Example Alliance defends");
+        assert_eq!(said(4).unwrap(), "Example Alliance defends in 1d 7h");
+        assert_eq!(
+            (said(5), note(Mode::Timers, &inputs, 0, false)),
+            (None, None)
+        );
+    }
+
+    #[test]
     fn hostiles_by_how_many() {
         let intel = |count| Intel {
             time: 0,
@@ -703,6 +914,7 @@ mod tests {
             sites: &Sites::new(),
             filter: Filter::All,
             pictured: &[],
+            contested: Contested::default(),
         };
         let painted = Painted::new(Mode::Hostiles, &inputs, &[]);
         assert_eq!(
@@ -729,6 +941,7 @@ mod tests {
             sites: &Sites::new(),
             filter: Filter::All,
             pictured: &[],
+            contested: Contested::default(),
         };
         let painted = Painted::new(Mode::JumpRange, &inputs, &[]);
         assert_eq!(painted.systems[from], Some(START));

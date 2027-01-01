@@ -52,7 +52,7 @@ use crate::intel::wormholes::Wormhole;
 use crate::map::about::About;
 use crate::map::bridges::{Line, Lines};
 use crate::map::chart::{Camera, Chart, Kind};
-use crate::map::colors::{Inputs, Mode, Painted};
+use crate::map::colors::{Contested, Inputs, Mode, Painted};
 use crate::map::intel::{self, Layer};
 use crate::map::jump_range::{self, Ship};
 use crate::map::mining::Sites;
@@ -70,8 +70,10 @@ use crate::panel::motion;
 use crate::panel::pilots::Viewer;
 use crate::panel::places;
 use crate::panel::screens::intel_card::Look;
+use crate::panel::timers::Viewer as Needed;
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::UiRequest;
+use crate::sovereignty::timer::Timer as Contest;
 use crate::structures::kinds;
 
 /// How often the ages of the intel move on, and EVE may be asked again.
@@ -291,6 +293,8 @@ pub struct Map {
     about: About,
     /// The character flown last, as the preview managers tell it.
     flying: Option<String>,
+    /// The jumps from the system of the one chosen beside Follow.
+    jumps_from: RefCell<Option<(usize, HashMap<usize, u32>)>>,
     _flown: Task<()>,
     /// How often following opened another tab by itself.
     led: usize,
@@ -353,6 +357,9 @@ pub struct Map {
     listing: bool,
     list: Entity<IntelWindow>,
     status: Rc<Status>,
+    /// The sovereignty timers while they're shown, and who defends, by ID.
+    timers: Rc<Vec<Contest>>,
+    defenders: Rc<HashMap<u64, String>>,
     timer: Timer,
     lens: Rc<RefCell<Lens>>,
     /// While the window is open.
@@ -432,6 +439,11 @@ impl Screen for Map {
                 map.lay_bridges(cx);
                 cx.notify();
             }),
+            cx.observe(&shared.timers, |map, _, cx| {
+                if map.mode.filter() == Mode::Sovereignty {
+                    map.changed(cx);
+                }
+            }),
             // More about the pilots shown.
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
         ];
@@ -447,7 +459,7 @@ impl Screen for Map {
         let mut map = Map {
             shared: shared.clone(),
             data,
-            mode: Mode::from_key(&settings.colors).unwrap_or(Mode::Security),
+            mode: mode_of(&settings),
             ship: Ship::from_key(&settings.ship).unwrap_or(Ship::Capital),
             tab,
             drawn: tab,
@@ -456,6 +468,7 @@ impl Screen for Map {
             followed,
             about: About::new(settings.follow, system(&settings.around)),
             flying: eve_focus::last(),
+            jumps_from: RefCell::default(),
             _flown: flown,
             led: 0,
             from: system(&settings.from),
@@ -493,6 +506,8 @@ impl Screen for Map {
             list,
             settings,
             status: Rc::default(),
+            timers: Rc::default(),
+            defenders: Rc::default(),
             timer: Timer::default(),
             lens: Rc::default(),
             ticking: None,
@@ -600,6 +615,9 @@ impl Screen for Map {
                         // When sites are back is said in minutes.
                         let sites = map.mode == Mode::Mining && !map.sites.is_empty();
                         let next = now() / 60 != std::mem::replace(&mut minute, now() / 60);
+                        if next && !map.timers.is_empty() {
+                            map.changed(cx);
+                        }
                         let holes = map.shared.intel.read(cx).wormholes_there().next().is_some();
                         let ages = !map.intel.is_empty() || !map.eyes.is_empty();
                         if ages || ((sites || holes) && next) {
@@ -636,6 +654,7 @@ impl Screen for Map {
             lens.flight = None;
         }
         self.look_ahead(cx);
+        self.look_at_timers(cx);
         self.shared.pilots.update(cx, |known, cx| match visible {
             true => known.open(Viewer::Map, cx),
             false => known.close(Viewer::Map),
@@ -692,7 +711,61 @@ fn locate<'a>(
     }
 }
 
+/// The character distances start at, if they're in the game: of that name,
+/// or the main. Else they start at the nearest.
+fn starts<'a>(
+    name: Option<&str>,
+    main: Option<&str>,
+    positions: &'a [(String, usize)],
+) -> Option<&'a (String, usize)> {
+    let who = name.or(main)?;
+    positions.iter().find(|(name, _)| name == who)
+}
+
+/// How far a system is from one of the player's characters.
+struct Away {
+    who: String,
+    /// The system they're in.
+    at: usize,
+    /// None: no gates lead there.
+    jumps: Option<u32>,
+}
+
+impl Away {
+    /// "7 jumps from Ana Prime in HED-GP".
+    fn says(&self, data: &Universe) -> Option<String> {
+        let (n, at) = (self.jumps?, &data.systems[self.at].name);
+        let s = if n == 1 { "" } else { "s" };
+        Some(format!("{n} jump{s} from {} in {at}", self.who))
+    }
+}
+
 impl Map {
+    /// How far a system is from the character chosen beside Follow, whether
+    /// that's on or not; from the nearest if that one isn't in the game.
+    fn away(&self, system: usize, cx: &gpui::App) -> Option<Away> {
+        let intel = self.shared.intel.read(cx);
+        let main = self.shared.config(cx).main_character.as_deref();
+        let Some((who, at)) = starts(self.whom(), main, &intel.positions) else {
+            let (who, at) = intel.nearest(system)?;
+            return Some(Away {
+                who: who.to_string(),
+                at,
+                jumps: intel.jumps.get(&system).copied(),
+            });
+        };
+        let mut from = self.jumps_from.borrow_mut();
+        if from.as_ref().is_none_or(|(of, _)| of != at) {
+            *from = Some((*at, self.data.jumps([*at], u32::MAX)));
+        }
+        let jumps = from.as_ref().and_then(|(_, all)| all.get(&system).copied());
+        Some(Away {
+            who: who.clone(),
+            at: *at,
+            jumps,
+        })
+    }
+
     /// The character followed, and the system they're in: the main
     /// unless following another, who may not be in the game.
     fn main(&self, cx: &gpui::App) -> Option<(String, usize)> {
@@ -1343,10 +1416,43 @@ impl Map {
     }
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        self.mode = mode;
-        self.settings.colors = mode.key().into();
-        self.shared
-            .edit(cx, move |c| c.map.colors = mode.key().into());
+        // With the timers listed, if they were.
+        let mode = match mode == Mode::Sovereignty && self.settings.timers_open {
+            true => Mode::Timers,
+            false => mode,
+        };
+        self.put_mode(mode, cx);
+    }
+
+    /// Shows where the sovereignty timers are and lists them, or who holds
+    /// what.
+    fn show_timers(&mut self, on: bool, cx: &mut Context<Self>) {
+        let mode = if on { Mode::Timers } else { Mode::Sovereignty };
+        self.put_mode(mode, cx);
+    }
+
+    /// Whether the constellation of a fight is lit on the chart.
+    fn lights_fights(&self) -> bool {
+        let gap = self.lens.borrow().camera(&self.chart).gap(&self.chart);
+        let in_one = |node: &crate::map::chart::Node| {
+            let constellation = self.data.systems[node.system].constellation;
+            self.painted.fights.contains(&constellation)
+        };
+        !self.shows_regions()
+            && canvas::lights_fights(gap, self.rows.is_some())
+            && self.chart.nodes.iter().any(in_one)
+    }
+
+    fn put_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        let set = move |s: &mut MapSettings| {
+            s.colors = mode.filter().key().into();
+            if mode.filter() == Mode::Sovereignty {
+                s.timers_open = mode == Mode::Timers;
+            }
+        };
+        set(&mut self.settings);
+        self.mode = mode_of(&self.settings);
+        self.shared.edit(cx, move |c| set(&mut c.map));
         self.ask_prices(cx);
         self.changed(cx);
     }
@@ -1584,7 +1690,7 @@ impl Map {
         cx.notify();
         let wanted = self.shared.config(cx).map.clone();
         if wanted != self.settings {
-            self.mode = Mode::from_key(&wanted.colors).unwrap_or(Mode::Security);
+            self.mode = mode_of(&wanted);
             self.ship = Ship::from_key(&wanted.ship).unwrap_or(Ship::Capital);
             // Open tabs stay as they are: they're this window's.
             self.settings = wanted;
@@ -1599,9 +1705,27 @@ impl Map {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.look_at_timers(cx);
         self.work_out();
         self.lay_bridges(cx);
         cx.notify();
+    }
+
+    /// Have EVE asked for the sovereignty timers while they're shown, more
+    /// often while a fight runs on the chart, and take what's known.
+    fn look_at_timers(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.shown && self.mode.filter() == Mode::Sovereignty;
+        let now = now();
+        let close = wanted.then(|| {
+            let timers = self.shared.timers.read(cx);
+            (self.timers, self.defenders) = (timers.all().to_vec().into(), timers.names.clone());
+            let mut running = self.timers.iter().filter(|t| t.is_running(now));
+            running.any(|t| self.chart.node(t.system).is_some())
+        });
+        if close.is_none() {
+            (self.timers, self.defenders) = Default::default();
+        }
+        (self.shared.timers).update(cx, |t, cx| t.need(Needed::Map, close, cx));
     }
 
     /// Where Nearby is about, if anywhere.
@@ -1773,6 +1897,11 @@ impl Map {
             filter: self.settings.sites,
             // Only for what's said.
             pictured: &[],
+            contested: Contested {
+                timers: &self.timers,
+                names: Some(&self.defenders),
+                now: now(),
+            },
         }
     }
 
@@ -1831,6 +1960,14 @@ impl Map {
 /// read.
 const MOST_JUMPS: u32 = 10;
 
+/// What the map is about: its filter, or the timers that are listed with it.
+fn mode_of(settings: &MapSettings) -> Mode {
+    match Mode::from_key(&settings.colors) {
+        Some(Mode::Sovereignty) if settings.timers_open => Mode::Timers,
+        mode => mode.unwrap_or(Mode::Security),
+    }
+}
+
 fn nearby_view(settings: &MapSettings) -> View {
     View::from_key(&settings.nearby_view).unwrap_or(View::Game)
 }
@@ -1857,6 +1994,26 @@ mod tests {
         assert_eq!(shown(&named("Ana Prime"), cid, ben), ana);
         assert_eq!(shown(&named("Mira Testpilot"), cid, ben), None);
         assert_eq!(shown(&Following::Main, None, None), ana, "no main is set");
+    }
+
+    #[test]
+    fn distances_start_at_the_one_chosen_if_in_the_game() {
+        let at = |name: &str, system| (name.to_string(), system);
+        let positions = [at("Ana Prime", 3), at("Ben Sample", 4)];
+        let (ana, ben, cid) = (Some("Ana Prime"), Some("Ben Sample"), Some("Cid Solace"));
+        let from = |following: &Following, flying, main| {
+            starts(by_name(following, flying), main, &positions).map(|(name, _)| name.as_str())
+        };
+        assert_eq!(from(&Following::Main, ana, ben), ben);
+        assert_eq!(from(&Following::Flying, ana, ben), ana);
+        assert_eq!(from(&Following::Flying, None, ben), ben, "nobody flown");
+        let named = Following::Character("Ben Sample".into());
+        assert_eq!(from(&named, ana, ana), ben);
+        // Not in the game: the nearest then, not whoever is first.
+        assert_eq!(from(&Following::Main, ana, cid), None);
+        assert_eq!(from(&Following::Flying, cid, ana), None);
+        assert_eq!(from(&Following::Main, ana, None), None, "no main is set");
+        assert_eq!(starts(ana, ana, &[]), None, "nobody in the game");
     }
 
     #[test]

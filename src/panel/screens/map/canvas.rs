@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    fill, point, px, App, Bounds, ContentMask, Corners, Hsla, Pixels, Point, RenderImage,
-    ShapedLine, SharedString, TextAlign, TextRun, TransformationMatrix, Window,
+    fill, point, prelude::*, px, App, Bounds, ContentMask, Corners, Hsla, PathBuilder, Pixels,
+    Point, RenderImage, ShapedLine, SharedString, TextAlign, TextRun, TransformationMatrix, Window,
 };
 
 use super::own::{self, Face, Own};
@@ -30,10 +30,11 @@ pub use crate::map::popup::{Area, XY};
 use crate::map::rows::{Rows, Seen};
 use crate::map::status::Holder;
 use crate::map::watch::{Eye, Eyes};
-use crate::panel::kit::assets;
+use crate::panel::kit::{assets, paint_ring, Part as Share};
 use crate::panel::screens::intel_card;
-use crate::panel::theme::{color, size, text};
+use crate::panel::theme::{color, font, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
+use crate::sovereignty::timer::Timer;
 
 /// How far apart neighbours have to be, in pixels, for the names that
 /// have room; for what their colours stand for under them; and for
@@ -65,6 +66,14 @@ const GROWS_ON: f32 = 144.0;
 pub const LARGEST: f32 = 38.0;
 /// The radius from which on it's there: where there's room for three digits.
 const ROOMY: f32 = 12.0;
+/// A sovereignty timer's, at least: there are few, and they matter from afar.
+const TIMER: f32 = 7.0;
+/// What the defender lacks, of the ring of a fight.
+const TRACK: f32 = 0.4;
+/// How much the constellation of a fight is lit, in the fight's colour, and
+/// how far its band goes past a system that grew, up to [`ROOMIER`].
+const FIGHT: f32 = 0.16;
+const PAST_FIGHT: f32 = 5.0;
 /// The size of its number, from each radius on.
 const NUMBERS: [(f32, Pixels); 5] = [
     (34.0, text::FIGURE),
@@ -515,6 +524,17 @@ pub(super) struct Dot {
     ink: Hsla,
     /// If it's a ring: what's in it, and its colour if it's too small.
     hollow: Option<(Hsla, Hsla)>,
+    /// If it's a fight: the defender's share as a ring, on that ground.
+    share: Option<(f32, Hsla)>,
+}
+
+/// How wide that ring is, around a circle `r` in radius.
+fn share_ring(r: f32) -> f32 {
+    match r {
+        ..10.0 => 2.0,
+        ..24.0 => 3.0,
+        _ => 4.0,
+    }
 }
 
 impl Dot {
@@ -524,11 +544,29 @@ impl Dot {
         if let Some((inside, quiet)) = &mut self.hollow {
             (*inside, *quiet) = (inside.opacity(seen), quiet.opacity(seen));
         }
+        if let Some((_, ground)) = &mut self.share {
+            *ground = ground.opacity(seen);
+        }
     }
 
     pub(super) fn paint(&self, window: &mut Window) {
-        let &Dot { at, r, ink, hollow } = self;
-        if let Some((background, quiet)) = hollow {
+        let &Dot {
+            at,
+            r,
+            ink,
+            hollow,
+            share,
+        } = self;
+        if let Some((share, ground)) = share.filter(|_| r >= 4.0) {
+            disc(at, r, ground, window);
+            let part = Share {
+                share,
+                ink,
+                thin: false,
+            };
+            let wide = px(share_ring(r));
+            paint_ring(&[part], ink.opacity(TRACK), wide, around(at, r), window);
+        } else if let Some((background, quiet)) = hollow {
             self::hollow(at, r, ink, quiet, background, window);
         } else if r > 2.0 {
             disc(at, r, ink, window);
@@ -1504,6 +1542,83 @@ pub fn logo(gap: f32) -> usize {
     LOGOS.iter().position(|&s| s >= side).unwrap_or(last)
 }
 
+/// How far a number goes from the middle of a circle: at the height of its
+/// corners.
+fn room_in(r: f32, size: Pixels) -> f32 {
+    let half = f32::from(size) * DIGIT / 2.0;
+    (r * r - half * half).max(0.0).sqrt() - NUMBER_AIR
+}
+
+/// What's in the circle of a timer, `r` in radius and of the colour `fill`:
+/// its time on that, or its score in a ring.
+fn timer_said(
+    inside: Inside,
+    r: f32,
+    fill: Rgb,
+    t: &Tokens,
+    mut shape: impl FnMut(&str, Pixels, Rgb) -> ShapedLine,
+) -> Option<ShapedLine> {
+    let (ink, size) = match inside {
+        Inside::Runs(_) => (t.text_strong, number_size(r - 1.0)),
+        _ => (number_ink(fill), number_size(r)),
+    };
+    let ring = match inside {
+        Inside::Runs(_) => share_ring(r),
+        _ => 0.0,
+    };
+    let room = room_in(r - ring, size);
+    let mut shaped = None;
+    for said in inside.timer_words() {
+        let line = shaped.insert(shape(&said, size, ink));
+        if f32::from(line.width) / 2.0 <= room {
+            break;
+        }
+    }
+    shaped
+}
+
+/// The circle of a timer as it is on the map, `r` in radius, for a list.
+pub fn timer_circle(timer: &Timer, now: i64, r: f32, t: Tokens) -> impl IntoElement {
+    let inside = Inside::of_timer(timer, now);
+    let fill = Rgb(colors::timer_color(timer, now));
+    let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
+        let middle = bounds.center();
+        let at = (f32::from(middle.x), f32::from(middle.y));
+        let dot = timer_dot(Some(inside), at, r, fill, color(t.surface_popup));
+        window.paint_layer(|window| dot.paint(window));
+        let font = font(cx);
+        let said = timer_said(inside, r, fill, &t, |said, size, ink| {
+            shape(said.to_string().into(), &font, size, ink, window)
+        });
+        if let Some(said) = said {
+            let what = Filling::Number(Box::new(said));
+            let node = 0;
+            let filled = Filled { node, at, r, what };
+            window.paint_layer(|window| filled.paint(window, cx));
+        }
+    };
+    gpui::canvas(|_, _, _| {}, paint)
+        .flex_none()
+        .size(px(r * 2.0))
+}
+
+/// A disc until the fight starts, then the defender's share as a ring: an
+/// empty one while EVE doesn't say.
+fn timer_dot(inside: Option<Inside>, at: XY, r: f32, ink: Rgb, ground: Hsla) -> Dot {
+    let (share, hollow) = match inside {
+        Some(Inside::Runs(Some(score))) => (Some((score as f32 / 100.0, ground)), None),
+        Some(Inside::Runs(None)) => (None, Some((ground, color(ink)))),
+        _ => (None, None),
+    };
+    Dot {
+        at,
+        r,
+        ink: color(ink),
+        hollow,
+        share,
+    }
+}
+
 fn number_size(r: f32) -> Pixels {
     let size = NUMBERS.iter().find(|(from, _)| r >= *from);
     size.map_or(text::COUNT, |(_, size)| *size)
@@ -1512,6 +1627,7 @@ fn number_size(r: f32) -> Pixels {
 /// The radius of a system.
 pub fn radius_of(painted: &Painted, system: usize, gap: f32) -> f32 {
     match painted.inside(system) {
+        Some(inside) if inside.is_timer() => radius_filled(gap).max(TIMER),
         Some(_) => radius_filled(gap),
         None => radius(gap),
     }
@@ -1549,6 +1665,17 @@ pub fn has_ships(gap: f32) -> bool {
 /// Whether what's in systems close together is on one plate.
 pub fn shares_plates(kind: Kind, gap: f32) -> bool {
     kind == Kind::NewEden || gap < 2.0 * APART
+}
+
+/// Whether the constellations of fights are lit at this zoom. Nearby's
+/// `rows` have no constellations.
+pub fn lights_fights(gap: f32, rows: bool) -> bool {
+    gap >= APART && !rows
+}
+
+/// What they're lit with.
+pub fn fight_fill(t: &Tokens) -> Rgb {
+    t.map_background.mix(Rgb(colors::CONTESTED), FIGHT)
 }
 
 /// Whether names are shown at this zoom, and popups open by themselves.
@@ -1739,6 +1866,13 @@ impl Scene {
             }
             // Until it's there the circle is as it is from afar.
             Inside::Holder(holder) => Filling::Logo(self.logos.get(&holder)?.clone()),
+            Inside::Starts(_) | Inside::Runs(_) => {
+                let fill = self.painted.systems[system].map(Rgb)?;
+                let shape = |said: &str, size, ink| {
+                    shaped.shape(said.to_string().into(), size, ink, window)
+                };
+                Filling::Number(Box::new(timer_said(inside, r, fill, &self.tokens, shape)?))
+            }
         };
         Some(Filled { node, at, r, what })
     }
@@ -1758,9 +1892,7 @@ impl Scene {
             true => fill,
             false => number_ink(fill),
         };
-        // At the height of its corners.
-        let half = f32::from(size) * DIGIT / 2.0;
-        let room = (r * r - half * half).sqrt() - NUMBER_AIR;
+        let room = room_in(r, size);
         let shaped = RefCell::new(shaped);
         let shape =
             |said: &str| (shaped.borrow_mut()).shape(said.to_string().into(), size, ink, window);
@@ -1774,19 +1906,66 @@ impl Scene {
 
     /// The dot of a system, `r` in radius.
     pub(super) fn dot(&self, system: usize, at: XY, r: f32) -> Dot {
+        let inside = self.painted.inside(system).filter(|i| i.is_timer());
+        if let Some((inside, &Some(ink))) = inside.zip(self.painted.systems.get(system)) {
+            let ground = color(self.tokens.map_background);
+            return timer_dot(Some(inside), at, r, Rgb(ink), ground);
+        }
         let hollow = self.painted.hollow.systems.contains(&system);
         Dot {
             at,
             r,
             ink: self.system_color(system),
             hollow: hollow.then(|| (color(self.tokens.map_background), self.quiet())),
+            share: None,
         }
     }
 
     /// Whether the colour of a system must not be dimmed by a name over it:
     /// a dimmer one says something else.
     fn speaks(&self, system: usize) -> bool {
-        self.notes_afar && self.painted.systems[system].is_some()
+        (self.notes_afar && self.painted.systems[system].is_some()) || self.has_timer(system)
+    }
+
+    /// Whether the map is about its sovereignty timer.
+    fn has_timer(&self, system: usize) -> bool {
+        self.painted.inside(system).is_some_and(Inside::is_timer)
+    }
+
+    /// Light the constellations where a fight runs, as its command nodes are
+    /// somewhere in them: a band under their systems and the gates between.
+    /// All there is of it is here. Not from so far that it's a blot, nor
+    /// under Nearby's rows, which have no constellations.
+    fn paint_fights(&self, places: &[XY], gap: f32, near: &Bounds<Pixels>, window: &mut Window) {
+        if self.painted.fights.is_empty() || !lights_fights(gap, self.rows.is_some()) {
+            return;
+        }
+        let t = &self.tokens;
+        // Opaque: where two pieces meet it's no stronger.
+        let ink = color(fight_fill(t));
+        let half = radius_filled(gap).min(ROOMIER) + PAST_FIGHT;
+        let lit = |node: usize| {
+            let system = self.chart.nodes[node].system;
+            let constellation = self.data.systems[system].constellation;
+            self.painted.fights.contains(&constellation)
+        };
+        window.paint_layer(|window| {
+            let nodes = (0..places.len()).filter(|&n| lit(n));
+            for n in nodes.filter(|&n| near.contains(&pt(places[n]))) {
+                disc(places[n], half, ink, window);
+            }
+            let gates = self.chart.gates.iter();
+            let gates = gates.filter(|g| g.crosses == Crosses::Nothing && lit(g.a));
+            for (a, b) in gates.map(|g| (places[g.a], places[g.b])) {
+                let mut band = PathBuilder::stroke(px(half * 2.0));
+                band.move_to(pt(a));
+                band.line_to(pt(b));
+                let band = band.build().ok().filter(|_| touches(a, b, near));
+                if let Some(band) = band {
+                    window.paint_path(band, ink);
+                }
+            }
+        });
     }
 
     /// How much there is to see of a system.
@@ -1909,6 +2088,7 @@ impl Scene {
         let mut blends: Vec<(XY, XY, Rgb)> = Vec::new();
         let mut ways: Vec<(XY, XY, Rgb)> = Vec::new();
         self.paint_bands(place, bounds, window);
+        self.paint_fights(&places, gap, &near, window);
         window.paint_layer(|window| {
             // Where names are, gates leave the systems some air.
             let air = |node: usize| match gap >= CLOSE {
@@ -2487,7 +2667,9 @@ impl Scene {
         // Up close, what matters is never left out for a neighbour; from
         // afar there may be fights everywhere.
         let matters = intel.is_some() || pilots.contains_key(&system);
-        let always = picked || (matters && gap >= NAMES);
+        // All New Eden has too many timers close together for that.
+        let timed = self.has_timer(system) && self.chart.kind != Kind::NewEden;
+        let always = picked || timed || (matters && gap >= NAMES);
         let eye = self.eyes.get(&system).copied();
         // One that sees somebody has the colour of what it sees.
         let ink = |eye| match (eye, intel) {
@@ -2495,7 +2677,7 @@ impl Scene {
             _ => eyes::eye_ink(eye, t),
         };
         let marked = eye.is_some() || self.wormholes.contains_key(&system);
-        let on_top = new || always || marked || !faces.is_empty();
+        let on_top = new || always || marked || !faces.is_empty() || self.has_timer(system);
         let mut label = Label::new(at, lines, on_top).with_eye(eye.map(|e| (e, ink(e))));
         label.faces = (1, in_line);
         label.ores = ores;
@@ -2564,7 +2746,9 @@ impl Scene {
             let new_eden = self.chart.kind == Kind::NewEden;
             let said = if new_eden { &self.news } else { &self.intel };
             let new = said.get(&system).filter(is_new).is_some();
-            let far = gap < NAMES && !new && Some(n) != self.picked;
+            // A timer is what one looks for: with its name from afar too.
+            let named = new || self.has_timer(system);
+            let far = gap < NAMES && !named && Some(n) != self.picked;
             // Without its name, an eye or a wormhole still says enough; not among the
             // names of regions, where the rings are what counts.
             let marked = self.eyes.contains_key(&system) || self.wormholes.contains_key(&system);
