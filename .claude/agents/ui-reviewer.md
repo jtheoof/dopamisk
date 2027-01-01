@@ -59,7 +59,8 @@ from the screenshot and which from the code.
    circles with an accent mark; thin sliders; dropdowns and inputs with
    the sunken fill; tabs with the grey underline; section titles in their bar, Main Window entries
    with the accent bar. A custom widget where the document already
-   describes one.
+   describes one. A dropdown, submenu or list of checkboxes that's new
+   or got longer, held to "Search in a dropdown": count its entries.
 6. **States.** Missing hover, selected, disabled or focus states. Every
    focusable control must show focus with the accent outline, distinct
    from hover. Does a button that copies or makes something say so in its
