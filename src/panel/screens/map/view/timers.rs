@@ -12,7 +12,7 @@ use crate::config::{Corner, FeedAt};
 use crate::feed::News;
 use crate::intel::positions::now;
 use crate::map::colors::Mode;
-use crate::map::popup::{overlaps, Area, XY};
+use crate::map::popup::{contains, overlaps, Area, XY};
 use crate::panel::chrome::over_corner;
 use crate::panel::kit::frame;
 use crate::panel::kit::{icons, Button, Tip as _, Truncated};
@@ -60,7 +60,9 @@ impl MapView {
     /// closed, or the intel is listed in its place.
     pub(super) fn timers_open(&self, cx: &gpui::App) -> Option<(XY, f32)> {
         let map = self.state.read(cx);
-        let (x, y) = self.flag_at(cx).filter(|_| map.mode == Mode::Timers)?;
+        let (x, y) = self
+            .flag_at(cx)
+            .filter(|_| map.mode == Mode::Timers && !map.list_waits)?;
         let (w, h) = map.lens.borrow().size;
         let (wide, intel_wide) = (self.timers_wide(w), f32::from(size::MAP_HISTORY));
         let (gap, edge) = (f32::from(size::S4), f32::from(size::S8));
@@ -79,6 +81,23 @@ impl MapView {
             .get()
             .map_or(h - edge, |((_, top), _)| top - gap);
         Some(((x, top), (floor - top).max(0.0)))
+    }
+
+    /// Whether the list would push the card away, or go over its system.
+    pub(super) fn timers_in_way(&self, cx: &gpui::App) -> bool {
+        let map = self.state.read(cx);
+        let Some(card) = self.card else {
+            return false;
+        };
+        let (w, h) = map.lens.borrow().size;
+        let (x, y) = feed::place(AT, (w, h), &[self.feed_area(cx)]);
+        let air = f32::from(size::S8);
+        let list = ((x, y), (x + self.timers_wide(w) + air, h));
+        let at = map.goes_to(card.system).map(|at| {
+            let lens = map.lens.borrow();
+            lens.settled(&map.chart).to_screen(at, w, h)
+        });
+        overlaps(list, card.area) || at.is_some_and(|at| contains(list, at))
     }
 
     /// How wide the list is on a map so wide: with all its room if the widest
@@ -100,6 +119,16 @@ impl MapView {
             high.map(|high| ((x, y), (x + wide, y + high)))
         });
         flag.into_iter().chain(list).collect()
+    }
+
+    /// The same for the card, which keeps off the button's place with every
+    /// filter: choosing this one on it must not move it.
+    pub(super) fn timers_by_card(&self, cx: &gpui::App) -> Vec<Area> {
+        let map = self.state.read(cx);
+        let size = map.lens.borrow().size;
+        let flag = feed::drawn(feed::place(AT, size, &[self.feed_area(cx)]));
+        let flag = map.settings.sovereignty_timers.then_some(flag);
+        self.timers_cover(cx).into_iter().chain(flag).collect()
     }
 
     /// How far what's at the map's left and its right goes in: the lists.

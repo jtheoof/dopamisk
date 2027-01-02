@@ -348,6 +348,10 @@ pub mod size {
     /// As wide as a popup; a line of what's known of its system.
     pub const MAP_CARD: Pixels = MAP_POPUP;
     pub const MAP_FACT: Pixels = px(20.);
+    /// The holder's logo on it: as high as the three lines beside it.
+    pub const MAP_CARD_LOGO: Pixels = px(64.);
+    /// What's counted there is on its colour, no narrower than that.
+    pub const MAP_COUNT: Pixels = px(20.);
     /// What an ore of a site is worth, in line with the others.
     pub const SITE_ISK: Pixels = px(48.);
     /// The two buttons over it.

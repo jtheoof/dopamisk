@@ -400,9 +400,11 @@ with the zoom too, and from afar the map reads as colours alone:
   aren't lost among the numbers. In Security Status and Jump Range, which have
   nothing in the circle, those are the only big ones.
 - **Pointed at**, from afar too, a system says in `text` what it is: "75 ships
-  destroyed in the last hour", "Sovereignty: Sample Coalition". On the card
-  the row of what's counted is on `selected`, "75 in the last hour", and the
-  one of jumps, whose name says when, has the number alone.
+  destroyed here in the last hour", "Sovereignty: Sample Coalition". Jumps are
+  "through this system", as the card says how many jumps away it is too. On
+  the card, what's counted is in one line, 24 px high: an icon, a short name
+  and the number on the colour it has on the map. The narrow card has no room
+  for the icons. What the map shows now has a frame in `text-strong`.
 - Intel's ring, the characters' and the one of what's pointed at go around the
   circle, whatever its size, and gates end before it. Names start past the
   outermost, and past the one the system gets when it's pointed at.
@@ -1017,6 +1019,8 @@ taken:
 | Show Info | opens the card of a system | in its menu, first |
 | Show Assets | opens the Assets window on a system's things alone, which a chip under the search says, with a cross, as for Show Messages, but no step for Back, as Assets has none; whose assets are shown isn't changed for good by it | in its menu, after Show Info; the icon and the line for assets on the map do the same |
 | Show on Map | goes to it on the map, with its card | in its menu, first |
+| Nearby | opens the map's tab of that name around the system | in the menu of its card, first |
+| Open Holder on Dotlan | opens the page of who holds the system | in the menu of its card, after the system's own page there |
 | Open on … ("Open on zKillboard") | opens its page on a website, with that site's icon if there's one | in its menu, last; under a message |
 | Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself; where the row is only a checkbox, in its menu |
 | Apply … ("Apply Region", "Apply Graphics") | puts into effect what was set outside a form, and always says what | where the button that started it was |
@@ -2645,29 +2649,36 @@ at, ours as well:
   is taken in again as it happened, and a card is open for the time it would
   have left. Nothing shows that it was started, and nothing old alerts or
   makes a sound.
-- **New Alert**, with a bell, on the last line of the picked system's
-  card, after Show Messages, starts an alert for that system in
-  Alerts. Nothing is saved until the player does, and an alert being
+- **New Alert**, with a bell, in a system's menu, starts an alert for that
+  system in Alerts, and is Edit Alert if one asked for it. Nothing is saved until the player does, and an alert being
   edited isn't lost.
 - On a row pointed at, dim and coloured text turns to `text`: the
   coloured ones don't have enough contrast on `hover`.
 
 The card of the system picked, one at a time:
 
-- **The card for new intel, with all there is**: the same width, first lines
-  and rows, as many rows as there are up to a limit. Twelve show, and the
-  others scroll between the count above and the facts below, 20 px lines with
-  what it is in `text-secondary` and the value at the right: region, distance,
-  jumps, ships and pods destroyed and NPC kills. Who holds it is at the right
-  of the title and leads to them on Dotlan, a faction to its corporations
-  there, looking as names do that lead somewhere (see Notifications):
-  underlined, in `text-strong`, under the pointer. Its tooltip has all of the
-  name. The system's name at the left leads to its kills on zKillboard and
-  lights up on its own; what's between belongs to neither. Each is a tab stop.
-  The card for new intel has the same title, for the pointer only. The jumps
-  away are in the line with the count, which also says how long ago the last
-  report was. Then where to go from there. Without intel it says "No recent
-  intel" in `text-secondary`.
+- **At its top** is the holder's logo, 64 px, and beside it the system's name,
+  which leads to its kills on zKillboard, then who holds it, then the region,
+  which opens it, and the distance in light-years. `⋮` has the system's menu,
+  with Nearby first and Open Holder on Dotlan among the pages: nothing else
+  on the card has room for them. In the card for new intel the holder is at the
+  right of the title and leads to Dotlan itself, for the pointer only.
+- **The line with the count** says how many are there, how long ago the last
+  report was and the jumps away. Pressed, it opens the system's messages in
+  Intel, and an icon at its end says so. Its bell is a button of its own.
+  Without intel it says "No recent intel" in `text-secondary`.
+- **Distances start at one character**, the jumps and the light-years alike:
+  the one chosen beside Follow, or the nearest if that one isn't in the game.
+  The tooltip says whom: "7 jumps from Ana Prime in HED-GP".
+- **Then its parts**, a line between them, each only if there is one: the
+  Sovereignty Hub's timer, the intel in the rows of the card for new intel, the
+  sites to mine, the counts of the last hour and what the player has there.
+  Twelve rows of intel show, and the others scroll.
+- **What it shows is a way to choose Map Filter**: the holder, the hub, the
+  light-years and each count show that on the map, and the same again goes
+  back to the filter before. The one the map shows has a frame in
+  `text-strong` and a funnel, the counts only the frame. The card stays where
+  it is meanwhile, under the pointer.
 - **Then what was there before**, only in this card: what a newer report
   replaced, or was said to be clear, under a line "Earlier" in
   `text-secondary` with when it went at the right ("replaced 4m ago",
@@ -2736,9 +2747,7 @@ itself shows all intel, whatever is chosen there.
 - **Pressing a system's row** picks it: its card opens beside it, and
   the map moves there if it's out of sight or there's no room. The row has
   the `selected` fill as long. One whose system isn't on the map opens in
-  place. The card ends with Show Messages, which opens the Intel window on
-  that system's messages, and New Alert, or Edit Alert if one asked for
-  it.
+  place.
 - **What's typed in its search** does nothing to the map, whose keys are
   letters too.
 

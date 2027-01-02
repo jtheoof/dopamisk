@@ -3,7 +3,7 @@
 //! are in `panel::screens::intel_card`, what they say in
 //! `crate::intel::popup`.
 
-use gpui::{div, prelude::*, App, Div, Pixels, Role, SharedString, Stateful, Window};
+use gpui::{div, prelude::*, App, Div, MouseButton, Pixels, Role, SharedString, Stateful, Window};
 use gpui_component::Icon;
 
 use super::eyes;
@@ -13,9 +13,9 @@ use crate::intel::wormholes::Wormhole;
 use crate::map::colors::WORMHOLE;
 use crate::map::status::Holder;
 use crate::map::watch::Eye;
-use crate::panel::kit::{icons, HelpIcon, NameLink, Tip as _, Truncated};
+use crate::panel::kit::{frame, icons, HelpIcon, NameLink, Tip as _, Truncated};
 use crate::panel::screens::intel_card::{
-    bell, count, friendly, line, link_to, named, rows, which_alerts, worst, Look, ROW,
+    self, bell, friendly, inked, line, link_to, named, rows, which_alerts, worst, Look, ROW,
 };
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -29,6 +29,8 @@ pub struct Head {
     /// With their name.
     pub holder: Option<(Holder, SharedString)>,
     pub jumps: Option<u32>,
+    /// Who they're from, for the card: "7 jumps from Ana Prime in HED-GP".
+    pub from: Option<SharedString>,
     /// My characters there: "Ana is", "Ana, Bors are".
     pub mine: Option<SharedString>,
     /// How many, when, and whether it's clear: as it is now, also while
@@ -231,8 +233,8 @@ pub fn rule(t: &Tokens) -> Div {
     line.mb(size::S4)
 }
 
-/// The system with its security, and who holds it: each leads to its page.
-pub fn title(head: &Head, look: &Look, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+/// The system with its security, which leads to its page.
+pub fn name(head: &Head, look: &Look, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let t = look.t;
     let system = &look.data.systems[head.system];
     let tip = "The kills here, on zKillboard";
@@ -242,12 +244,18 @@ pub fn title(head: &Head, look: &Look, window: &mut Window, cx: &mut App) -> Sta
         let said = format!("{}, {tip}", system.name);
         link_to(page, said, line().group(ROW), look, window, cx)
     });
-    let place = place
+    place
         .cursor_pointer()
         .hover(|s| s.bg(color(t.hover)))
         .active(|s| s.bg(color(t.pressed)))
         .tip(tip)
-        .child(named(head.system, look));
+        .child(named(head.system, look))
+}
+
+/// The same, and who holds it: each leads to its page.
+fn title(head: &Head, look: &Look, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let t = look.t;
+    let place = name(head, look, window, cx);
     let holder = head.holder.as_ref().map(|(holder, name)| {
         let shown = div().min_w_0().truncate().child(name.clone());
         let Some(url) = holder.on_dotlan(name) else {
@@ -296,53 +304,24 @@ fn cross(name: &str, t: &Tokens, close: impl Fn(&mut Window, &mut App) + 'static
 pub fn summary(head: &Head, pilots: &[u64], look: &Look) -> Div {
     let t = look.t;
     let worst = look.tags.then(|| worst(pilots, look)).flatten();
-    let words = |said: String, ink| div().flex_none().text_color(color(ink)).child(said);
     let bell = match look.keys {
         true => which_alerts(&head.alerts)
             .map(|which| HelpIcon::new("alerted", which).icon(icons::ALERTS))
-            .map(|icon| icon.into_any_element()),
+            .map(|icon| apart(icon).into_any_element()),
         false => bell(&head.alerts, t).map(|icon| icon.into_any_element()),
     };
-    // Bubbles may be there without anybody.
-    let nobody = head.watch.as_ref().filter(|watch| {
-        let bubbles = watch.eye == Eye::Empty && !head.clear && count(head.crowd, t).is_none();
-        head.time == 0 || bubbles
-    });
-    let said = match head.clear {
-        _ if nobody.is_some() => {
-            let nobody = nobody.map(|watch| watch.nobody(t));
-            let nobody = nobody.map(|(said, ink)| words(said.into(), ink));
-            div().children(nobody).into_any_element()
-        }
-        _ if !head.heard || head.only_wormhole => {
-            let said = match head.wormhole {
-                Some(_) => "No recent hostiles",
-                None => "No recent intel",
-            };
-            words(said.into(), t.text_secondary).into_any_element()
-        }
-        true => {
-            let ago = ago(look.now - head.time);
-            words(format!("Reported clear {ago} ago"), t.positive).into_any_element()
-        }
-        false => count(head.crowd, t)
-            .map(|c| c.into_any_element())
-            .unwrap_or_else(|| words("No count".into(), t.text_strong).into_any_element()),
-    };
-    // The card's rows may be scrolled away, the newest among them. Not
-    // after what Local says: its line has its own time.
-    let reported = head.heard && !head.only_wormhole;
-    let when = (look.keys && reported && !head.clear && nobody.is_none()).then(|| {
-        let ago = ago(look.now - head.time);
-        let ago = div().flex_none().child(format!("{ago} ago"));
-        ago.text_color(color(t.text_secondary))
-    });
+    let (said, ink) = how_many(head, look.now, t);
+    let said = inked(div().flex_none(), ink, t).child(said);
+    // The card's rows may be scrolled away, the newest among them.
+    let when = when(head, look.now).filter(|_| look.keys);
+    let when = when.map(|ago| inked(div().flex_none(), t.text_secondary, t).child(ago));
     let aside = match (&head.mine, head.jumps) {
         (Some(mine), _) => Some((format!("{mine} here").into(), t.primary)),
         (None, Some(1)) => Some(("1 jump".into(), t.text_secondary)),
         (None, Some(n)) => Some((format!("{n} jumps").into(), t.text_secondary)),
         (None, None) => None,
     };
+    let from = head.from.clone().filter(|_| head.mine.is_none());
     line()
         .child(said)
         .children(when)
@@ -352,12 +331,131 @@ pub fn summary(head: &Head, pilots: &[u64], look: &Look) -> Div {
         .children(friendly(head.crowd, t).filter(|_| !head.clear))
         .children(aside.map(|(said, ink): (SharedString, _)| {
             div()
+                .id("jumps")
+                .when_some(from, |d, from| d.tip(from))
                 .min_w_0()
                 // Apart from how many are friendly.
                 .ml(size::S8)
                 .truncate()
                 .text_right()
-                .text_color(color(ink))
-                .child(said)
+                .child(inked(div().truncate(), ink, t).child(said))
         }))
+}
+
+/// Something to press in a line that's pressed itself: that isn't the line.
+fn apart(what: impl IntoElement) -> Div {
+    div()
+        .flex_none()
+        .cursor_default()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_key_down(|ev, _, cx| {
+            if frame::follows(ev) {
+                cx.stop_propagation();
+            }
+        })
+        .child(what)
+}
+
+/// Who watches it, if nobody is there as far as they know. Bubbles may be
+/// there even so.
+fn nobody(head: &Head) -> Option<&Watch> {
+    head.watch.as_ref().filter(|watch| {
+        let bubbles = watch.eye == Eye::Empty && !head.clear && head.crowd.said().is_none();
+        head.time == 0 || bubbles
+    })
+}
+
+/// How many are there, or that nobody is, and its colour.
+fn how_many(head: &Head, now: i64, t: &Tokens) -> (String, Rgb) {
+    if let Some(watch) = nobody(head) {
+        let (said, ink) = watch.nobody(t);
+        return (said.into(), ink);
+    }
+    if !head.heard || head.only_wormhole {
+        let said = match head.wormhole {
+            Some(_) => "No recent hostiles",
+            None => "No recent intel",
+        };
+        return (said.into(), t.text_secondary);
+    }
+    if head.clear {
+        let ago = ago(now - head.time);
+        return (format!("Reported clear {ago} ago"), t.positive);
+    }
+    match head.crowd.said() {
+        Some(said) => (said, intel_card::ink_of(head.crowd, t)),
+        None => ("No count".into(), t.text_strong),
+    }
+}
+
+/// When that was reported. Not after what Local says: its line has its own
+/// time.
+fn when(head: &Head, now: i64) -> Option<String> {
+    let reported = head.heard && !head.only_wormhole;
+    let said = reported && !head.clear && nobody(head).is_none();
+    said.then(|| format!("{} ago", ago(now - head.time)))
+}
+
+/// The line in words, for a screen reader: "3 hostiles, 2m ago, 4 jumps
+/// from Ana Prime in HED-GP".
+pub fn say_summary(head: &Head, now: i64, t: &Tokens) -> String {
+    let far = match (&head.mine, &head.from, head.jumps) {
+        (Some(mine), ..) => Some(format!("{mine} here")),
+        (None, Some(from), _) => Some(from.to_string()),
+        (None, None, Some(1)) => Some("1 jump".into()),
+        (None, None, Some(n)) => Some(format!("{n} jumps")),
+        (None, None, None) => None,
+    };
+    let friendly = head.crowd.friendly().filter(|_| !head.clear);
+    let parts = [
+        Some(how_many(head, now, t).0),
+        when(head, now),
+        friendly,
+        far,
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    parts.join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panel::tokens::NORD;
+
+    #[test]
+    fn a_screen_reader_hears_the_line() {
+        let t = Tokens::neutral(&NORD);
+        let mut head = Head {
+            system: 0,
+            holder: None,
+            jumps: Some(4),
+            from: Some("4 jumps from Ana Prime in HED-GP".into()),
+            mine: None,
+            crowd: Crowd {
+                hostiles: 3,
+                friends: 1,
+                alarm: false,
+            },
+            time: 1000,
+            clear: false,
+            heard: true,
+            alerts: Vec::new(),
+            watch: None,
+            bridge: None,
+            only_wormhole: false,
+            wormhole: None,
+        };
+        let says = |head: &Head| say_summary(head, 1130, &t);
+        assert_eq!(
+            says(&head),
+            "3 hostiles, 2m ago, 1 friendly, 4 jumps from Ana Prime in HED-GP"
+        );
+        head.from = None;
+        head.clear = true;
+        assert_eq!(says(&head), "Reported clear 2m ago, 4 jumps");
+        (head.heard, head.clear, head.jumps) = (false, false, None);
+        head.crowd = Crowd::default();
+        head.mine = Some("Ana is".into());
+        assert_eq!(says(&head), "No recent intel, Ana is here");
+    }
 }

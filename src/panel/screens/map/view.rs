@@ -12,6 +12,7 @@
 
 mod card;
 mod feed;
+mod filters;
 pub(super) mod follow;
 pub(super) mod menu;
 mod regions;
@@ -76,7 +77,7 @@ use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel::waypoints;
 use crate::panel_bridge::{self, UiRequest};
-use crate::pilots::pictures::{self, Look, Picture};
+use crate::pilots::pictures::Picture;
 use crate::structures::{self, kinds};
 use card::Card;
 use feed::FeedButton;
@@ -1961,12 +1962,7 @@ impl MapView {
         };
         let marked = systems.iter().copied().chain(self.card.map(|c| c.system));
         let marks: Vec<(usize, Area)> = marked
-            .filter_map(|s| {
-                around(
-                    s,
-                    canvas::clearance(map.radius_of(s, gap), gap, has_ships(s)),
-                )
-            })
+            .filter_map(|s| around(s, canvas::clearance(canvas::widest(gap), gap, has_ships(s))))
             .collect();
         let pilots = map.shared.pilots.read(cx);
         let who = map.shared.standings.read(cx).known();
@@ -1984,7 +1980,7 @@ impl MapView {
                 popup.hint(&flown);
                 Rc::new(popup)
             });
-            let aside = canvas::aside(map.radius_of(system, gap), gap, has_ships(system));
+            let aside = canvas::aside(canvas::widest(gap), gap, has_ships(system));
             let watched = map.eyes.contains_key(&system);
             let (wide, high) = (
                 popup::width(&popup, watched),
@@ -2178,7 +2174,7 @@ impl MapView {
         let map = self.state.read(cx);
         let shared = map.shared.clone();
         self.ores.clear();
-        if map.mode != Mode::Mining || !map.settings.pictures {
+        if !map.is_mining() || !map.settings.pictures {
             shared.pilots.update(cx, |p, _| p.close(Viewer::MapOres));
             return;
         }
@@ -2259,18 +2255,7 @@ impl MapView {
         let holders: BTreeSet<Holder> = holders.collect();
         let scale = window.scale_factor();
         let logo = |holder, size: usize| {
-            let side = (canvas::LOGOS[size] * scale).round() as u32;
-            let (look, id) = match holder {
-                Holder::Alliance(id) => (Look::Alliance, id),
-                // Factions have theirs among the corporations'.
-                Holder::Faction(id) => (Look::Corporation, id),
-            };
-            let picture = match look {
-                _ if side > pictures::SIDE => Picture::Large(look, id),
-                Look::Alliance => Picture::Alliance(id),
-                _ => Picture::Corporation(id),
-            };
-            (picture, side)
+            canvas::logo_of(holder, (canvas::LOGOS[size] * scale).round() as u32)
         };
         let size = canvas::logo(gap);
         // Until it's there in this size, it's shown in another: the nearest.

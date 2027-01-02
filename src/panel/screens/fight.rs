@@ -5,6 +5,7 @@ use gpui::{div, prelude::*, Div};
 
 use crate::map::colors::CONTESTED;
 use crate::panel::kit::{column, meter};
+use crate::panel::screens::intel_card::inked;
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::sovereignty::timer::{nodes, Timer};
@@ -37,12 +38,24 @@ pub fn stands(timer: &Timer, now: i64, t: &Tokens) -> Option<Div> {
             format!("Defender {score}%"),
             format!("Attackers {}%", 100 - score),
         ))
-        .child(
+        .child(inked(
             sides(
                 format!("needs {}", nodes(needs.defender)),
                 format!("need {}", nodes(needs.attackers)),
-            )
-            .text_color(color(t.text_secondary)),
-        );
+            ),
+            t.text_secondary,
+            t,
+        ));
     Some(stand)
+}
+
+/// The same in words, for a screen reader.
+pub fn say(timer: &Timer, now: i64) -> Option<String> {
+    let (score, needs) = timer.score_at(now).zip(timer.needs(now))?;
+    Some(format!(
+        "Defender {score}%, needs {}. Attackers {}%, need {}",
+        nodes(needs.defender),
+        100 - score,
+        nodes(needs.attackers)
+    ))
 }

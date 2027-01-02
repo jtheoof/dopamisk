@@ -10,7 +10,7 @@ use crate::eve_data;
 use crate::panel::kit::{glyphs, icons, Groups, MenuItem};
 use crate::panel::routes::{Goal, Goals, Routes, To};
 use crate::panel::screens::map::own::Own;
-use crate::panel::screens::map::{canvas, Map};
+use crate::panel::screens::map::{canvas, Map, Tab};
 use crate::panel::screens::Shared;
 use crate::panel_bridge::{self, UiRequest};
 use crate::places::{stations, Place};
@@ -231,7 +231,14 @@ impl MapView {
             }
         };
         let info = match from {
-            From::Card => Vec::new(),
+            From::Card if map.chart.kind == map.around(system) => Vec::new(),
+            From::Card => {
+                let show = on_map(|map, system, cx| {
+                    map.open(Tab::Nearby, cx);
+                    map.set_around(Some(system), cx);
+                });
+                vec![MenuItem::new("Nearby", show).icon(icons::GAME_MAP)]
+            }
             // Its card is there already.
             From::Map if map.picked == Some(system) => Vec::new(),
             From::Map => {
@@ -244,7 +251,22 @@ impl MapView {
             }
         };
 
+        // A click on the card's shows it on the map.
+        let holder = map.head(system, cx).holder.filter(|_| from == From::Card);
+        let holder = holder.and_then(|(holder, name)| holder.on_dotlan(&name));
+        let holder = holder.map(|url| {
+            let open = move |_: &mut Window, cx: &mut gpui::App| cx.open_url(&url);
+            MenuItem::new("Open Holder on Dotlan", open).icon(icons::PAGE)
+        });
         let make = of_system(&shared, system, info, window, cx);
+        let make = move |cx: &gpui::App| {
+            let mut groups = make(cx);
+            if let Some(pages) = groups.last_mut() {
+                // After the system's own page there.
+                pages.splice(1..1, holder.clone());
+            }
+            groups
+        };
         self.menu_of = Some((system, from));
         self.menu
             .update(cx, |menu, cx| menu.open_live(make, at, by_key, window, cx));
