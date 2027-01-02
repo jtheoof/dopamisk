@@ -241,6 +241,8 @@ pub struct Scene {
     pub own: Rc<HashMap<usize, Vec<(Own, usize)>>>,
     /// When the wormhole in each system was last reported.
     pub wormholes: HashMap<usize, i64>,
+    /// The systems with a flag.
+    pub contested: HashMap<usize, Contest>,
     /// Characters are on the plates from afar.
     pub portraits: bool,
     /// The portraits of who's in each, as `positions` has them; none if
@@ -586,6 +588,7 @@ struct Label {
     eye: Option<(Eye, Rgb)>,
     /// After it.
     wormhole: Option<Hole>,
+    flag: Option<Flagged>,
     /// After that.
     own: Vec<Own>,
     /// Those that are wanted there, if there's room.
@@ -630,6 +633,27 @@ struct Hole {
     ink: Rgb,
     said: Option<ShapedLine>,
 }
+
+/// The flag of a sovereignty timer, and after it its time or its score.
+struct Flagged {
+    runs: bool,
+    ink: Rgb,
+    said: Option<ShapedLine>,
+}
+
+/// What a flag by a system tells of: a fight that runs, or will.
+pub struct Contest {
+    pub inside: Inside,
+    /// All of it, for the system pointed at.
+    pub says: String,
+}
+
+/// A flag: filled while the fight runs.
+pub const FLAG: [Picture; 2] = [
+    ("dopamisk/map-flag", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 15V1.500c3.500-2 6 1.800 10 0v7.500c-4 1.800-6.500-2-10 0" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round" stroke-linecap="round"/></svg>"#),
+    ("dopamisk/map-flag-runs", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 15V1.500c3.500-2 6 1.800 10 0v7.500c-4 1.800-6.500-2-10 0" fill="currentColor" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round" stroke-linecap="round"/></svg>"#),
+];
+type Picture = (&'static str, &'static [u8]);
 
 /// What's mined at a site, and whether it's gone. None: there's no picture.
 type Ore = Option<(Arc<RenderImage>, bool)>;
@@ -801,6 +825,7 @@ impl Label {
             own: Vec::new(),
             wants: Vec::new(),
             wormhole: None,
+            flag: None,
             faces: (0, Vec::new()),
             ores: HashMap::new(),
             sites: None,
@@ -829,7 +854,7 @@ impl Label {
         self
     }
 
-    /// Only its eye, and the sign of a wormhole.
+    /// Only its eye, the sign of a wormhole and its flag.
     fn only_marks(&mut self) {
         if self.lone {
             return;
@@ -843,6 +868,9 @@ impl Label {
         self.wants.clear();
         if let Some(hole) = &mut self.wormhole {
             hole.said = None;
+        }
+        if let Some(flag) = &mut self.flag {
+            flag.said = None;
         }
         self.measure();
     }
@@ -1020,7 +1048,12 @@ impl Label {
             let said = said.map(|said| (Part::Text(said), f32::from(said.width)));
             std::iter::once((Part::Wormhole(hole.ink), EYE)).chain(said)
         });
-        let marks = eye.chain(hole).chain(own).filter(|_| line == 0);
+        let flag = self.flag.iter().flat_map(|flag| {
+            let said = flag.said.iter();
+            let said = said.map(|said| (Part::Text(said), f32::from(said.width)));
+            std::iter::once((Part::Flag(flag.runs, flag.ink), EYE)).chain(said)
+        });
+        let marks = eye.chain(flag).chain(hole).chain(own).filter(|_| line == 0);
         let mut x = 0.0;
         let mut parts: Vec<(Part, f32, f32)> = Vec::new();
         for (part, wide) in faces.chain(ore).chain(pieces).chain(marks) {
@@ -1204,6 +1237,10 @@ impl Label {
                         let picture = (assets::WORMHOLE, assets::WORMHOLE_SVG);
                         icon(picture, square(EYE), ink, window, cx)
                     }
+                    Part::Flag(runs, ink) => {
+                        let picture = FLAG[usize::from(runs)];
+                        icon(picture, square(EYE), ink, window, cx)
+                    }
                     Part::Face(Some(face)) => {
                         let (at, round) = (square(FACE), Corners::all(px(FACE / 2.0)));
                         let _ = window.paint_image(at, at, round, face.clone(), 0, false);
@@ -1229,6 +1266,7 @@ enum Part<'a> {
     Eye(Eye, Rgb),
     Own(Own),
     Wormhole(Rgb),
+    Flag(bool, Rgb),
 }
 
 /// What's by a system's name to point at: what's there of my characters, or
@@ -1927,6 +1965,11 @@ impl Scene {
         (self.notes_afar && self.painted.systems[system].is_some()) || self.has_timer(system)
     }
 
+    /// Whether a sign by its name says something by itself.
+    fn has_sign(&self, system: usize) -> bool {
+        self.wormholes.contains_key(&system) || self.contested.contains_key(&system)
+    }
+
     /// Whether the map is about its sovereignty timer.
     fn has_timer(&self, system: usize) -> bool {
         self.painted.inside(system).is_some_and(Inside::is_timer)
@@ -2421,6 +2464,20 @@ impl Scene {
         })
     }
 
+    fn flag(&self, system: usize, shaped: &mut Shaped, window: &Window) -> Option<Flagged> {
+        let inside = self.contested.get(&system)?.inside;
+        let said = inside.timer_words().into_iter().next();
+        let (sign, ink) = match inside.is_near() {
+            true => (Rgb(colors::CONTESTED), self.tokens.text),
+            false => (self.tokens.text_secondary, self.tokens.text_secondary),
+        };
+        Some(Flagged {
+            runs: matches!(inside, Inside::Runs(_)),
+            ink: sign,
+            said: said.map(|said| shaped.shape(said.into(), text::DETAIL, ink, window)),
+        })
+    }
+
     fn wormhole_ink(&self, strength: f32) -> Rgb {
         (self.tokens.map_background).mix(Rgb(colors::WORMHOLE), strength)
     }
@@ -2636,6 +2693,11 @@ impl Scene {
                 }
             }
         }
+        // Its flag says it short, and its card all.
+        let contest = self.contested.get(&system).filter(|_| all && !picked);
+        if let Some(contest) = contest {
+            say_all(vec![(contest.says.clone().into(), t.text)], shaped);
+        }
         // The card says it of the system picked.
         for to in self.bridges.from(system).filter(|_| all && !picked) {
             let to = format!("Ansiblex to {}", self.data.systems[to].name);
@@ -2676,12 +2738,13 @@ impl Scene {
             (Eye::Hostiles, Some(intel)) => self.intel_ink(intel),
             _ => eyes::eye_ink(eye, t),
         };
-        let marked = eye.is_some() || self.wormholes.contains_key(&system);
+        let marked = eye.is_some() || self.has_sign(system);
         let on_top = new || always || marked || !faces.is_empty() || self.has_timer(system);
         let mut label = Label::new(at, lines, on_top).with_eye(eye.map(|e| (e, ink(e))));
         label.faces = (1, in_line);
         label.ores = ores;
         label.wormhole = self.hole(system, shaped, window);
+        label.flag = self.flag(system, shaped, window);
         label.measure();
         let own = self.own.get(&system).into_iter().flatten();
         label.wants = own.map(|(own, _)| *own).collect();
@@ -2751,7 +2814,7 @@ impl Scene {
             let far = gap < NAMES && !named && Some(n) != self.picked;
             // Without its name, an eye or a wormhole still says enough; not among the
             // names of regions, where the rings are what counts.
-            let marked = self.eyes.contains_key(&system) || self.wormholes.contains_key(&system);
+            let marked = self.eyes.contains_key(&system) || self.has_sign(system);
             if far && (new_eden || !marked) {
                 continue;
             }
@@ -2771,6 +2834,7 @@ impl Scene {
             let lines = vec![vec![name, security], vec![region]];
             let mut label = Label::new(end, lines, false).with_eye(eye);
             label.wormhole = self.hole(system, shaped, window);
+            label.flag = self.flag(system, shaped, window);
             label.measure();
             (label.region, label.end) = (Some(id), Some(end));
             labels.push((end, label));
@@ -2861,7 +2925,10 @@ impl Scene {
         labels.retain_mut(|(at, label)| {
             let r = (label.system).map_or(r, |system| self.radius_of(system, gap));
             let mut placed = !label.lone && label.place(*at, r, &mut taken, &dots, &beside);
-            let marked = label.lone || label.eye.is_some() || label.wormhole.is_some();
+            let marked = label.lone
+                || label.eye.is_some()
+                || label.wormhole.is_some()
+                || label.flag.is_some();
             if !placed && marked && label.region.is_none() {
                 label.only_marks();
                 let ringed = ringed.contains(&(at.0.to_bits(), at.1.to_bits()));

@@ -52,8 +52,8 @@ impl MapView {
     fn flag_at(&self, cx: &gpui::App) -> Option<XY> {
         let map = self.state.read(cx);
         let blocked = [self.feed_area(cx)];
-        (map.mode.filter() == Mode::Sovereignty)
-            .then(|| feed::place(AT, map.lens.borrow().size, &blocked))
+        let there = map.mode.filter() == Mode::Sovereignty && map.settings.sovereignty_timers;
+        there.then(|| feed::place(AT, map.lens.borrow().size, &blocked))
     }
 
     /// The list's left and top, and how high it may be; none while it's
