@@ -1975,7 +1975,7 @@ impl Map {
 
     /// A system's radius at this zoom.
     fn radius_of(&self, system: usize, gap: f32) -> f32 {
-        canvas::radius_of(&self.painted, system, gap)
+        canvas::radius_of(&self.painted, &self.intel, system, gap)
     }
 
     /// Whether what's coloured by isn't known yet.
