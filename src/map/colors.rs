@@ -210,19 +210,19 @@ const IN_RANGE: u32 = 0x71E754;
 /// A timer that starts later, within a day, and within an hour: the sooner,
 /// the brighter. A fight that runs is [`CONTESTED`].
 const STARTS: [u32; 3] = [0x2F5A7A, 0x4C93C8, 0xA5D8FF];
-const STARTS_SAID: [&str; 3] = [
-    "Starts later",
-    "Starts within a day",
-    "Starts within 1 hour",
-];
+const STARTS_SAID: [&str; 3] = [LATER_SAID, "Starts within a day", SOON_SAID];
 
 /// The same words in every legend.
 pub const RUNS_SAID: &str = "Sovereignty fight running";
+pub const SOON_SAID: &str = "Starts within 1 hour";
+pub const LATER_SAID: &str = "Starts later";
+
+const HOUR: i64 = 3600;
 
 fn starts_in(timer: &Timer, now: i64) -> usize {
     match timer.start - now {
-        ..=3600 => 2,
-        3601..=86_400 => 1,
+        secs if secs <= HOUR => 2,
+        secs if secs <= 24 * HOUR => 1,
         _ => 0,
     }
 }
@@ -279,6 +279,11 @@ impl Inside {
 
     pub fn is_timer(self) -> bool {
         matches!(self, Inside::Starts(_) | Inside::Runs(_))
+    }
+
+    /// Whether the fight runs, or starts within the hour.
+    pub fn is_near(self) -> bool {
+        matches!(self, Inside::Runs(_) | Inside::Starts(..=HOUR))
     }
 
     /// What's in the circle of a timer: the first of these that fits.
@@ -596,7 +601,7 @@ fn timers(inputs: &Inputs, shown: &[usize]) -> Painted {
 }
 
 /// "Sample Coalition defends in 1d 7h", or its score once it runs.
-fn timer_says(timer: &Timer, contested: &Contested) -> String {
+pub fn timer_says(timer: &Timer, contested: &Contested) -> String {
     let now = contested.now;
     let name = timer.defender.and_then(|id| contested.names?.get(&id));
     let (running, score) = (timer.is_running(now), timer.score_at(now));
@@ -873,6 +878,8 @@ mod tests {
         assert_eq!(words(0).unwrap(), ["81%", "81"]);
         assert_eq!(first(1), None);
         assert_eq!([2, 3, 4].map(|s| first(s).unwrap()), ["40m", "5h", "31h"]);
+        let near = [0, 1, 2, 3, 4].map(|s| painted.inside(s).unwrap().is_near());
+        assert_eq!(near, [true, true, true, false, false]);
         // Only what's on the chart.
         let legend: Vec<&str> = painted.legend.iter().map(|l| l.1.as_str()).collect();
         assert_eq!(legend, ["Starts within 1 hour"]);

@@ -105,6 +105,7 @@ const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zo
 const TAGS: &str = "What zKillboard says of the pilots.\n\
     Tags: what they're known for, such as Cyno, FC or Ganker.\n\
     Danger: its rating of them, from 0 (snuggly) to 100% (dangerous), red from 50%.";
+const TIMERS: &str = "Flags on contested systems, and their list with the Sovereignty filter.";
 const SITE_LABELS: &str = "Name each site after its icon, where there's room.\n\
     Needs Pictures, in the map's options.";
 /// The most the search lists.
@@ -1336,6 +1337,18 @@ impl MapView {
                 }),
             )
             .child(div().mr(size::S8).child(self.bridge_option(cx)))
+            .child(
+                row()
+                    .flex_none()
+                    .mr(size::S8)
+                    .child(self.option(
+                        "timer-flags",
+                        "Sovereignty Timers",
+                        settings.sovereignty_timers,
+                        |s, on| s.sovereignty_timers = on,
+                    ))
+                    .child(HelpIcon::new("timer-flags-help", TIMERS)),
+            )
             .when(map.rows.is_some(), |d| {
                 let on = settings.nearby_row_gates;
                 let option = self.option("row-gates", "Gates Within a Row", on, |s, on| {
@@ -1595,6 +1608,34 @@ impl MapView {
             let sign = sign.text_color(color(Rgb(colors::WORMHOLE)));
             let sign = div().flex_none().size(size::ICON).child(sign);
             own.push(entry(sign, "Wormhole".into()));
+        }
+        let flags = map.flagged();
+        let flags = flags
+            .iter()
+            .filter(|(s, _)| wanted && map.chart.node(**s).is_some());
+        let flags: HashSet<(bool, bool)> = flags
+            .map(|(_, c)| (matches!(c.inside, Inside::Runs(_)), c.inside.is_near()))
+            .collect();
+        for (runs, near, label) in [
+            (true, true, colors::RUNS_SAID),
+            (false, true, colors::SOON_SAID),
+            (false, false, colors::LATER_SAID),
+        ] {
+            // From afar all of New Eden has none.
+            if flags.contains(&(runs, near))
+                && !regions
+                && (close || map.chart.kind != Kind::NewEden)
+            {
+                let sign = gpui::svg().data(canvas::FLAG[usize::from(runs)].1);
+                let ink = if near {
+                    Rgb(colors::CONTESTED)
+                } else {
+                    t.text_secondary
+                };
+                let sign = sign.text_color(color(ink)).size_full();
+                let sign = div().flex_none().size(size::ICON).child(sign);
+                own.push(entry(sign, label.into()));
+            }
         }
         let nothing = entries.is_empty() && hollow.is_none() && intel.is_empty();
         if nothing && eyes.is_none() && own.is_empty() && missing.is_none() {
@@ -2479,6 +2520,7 @@ impl MapView {
             wormholes: (map.shared.intel.read(cx).wormholes_there())
                 .map(|(system, hole)| (system, hole.time))
                 .collect(),
+            contested: map.flagged(),
             portraits: map.settings.portraits,
             faces: self.faces.clone(),
             icons: Box::new(icons),

@@ -432,7 +432,7 @@ it takes to keep off the systems between its ends. One with only one end on the
 chart is a piece of 70 px with the other system's name, as a gate out of the
 region has. The system pointed at says "Ansiblex to HED-GP" in the same green,
 and so do both of a system's cards, on a line after the count.
-"Ansiblex Routes", at the end of Show in the map's options, switches them off.
+"Ansiblex Routes", under Show in the map's options, switches them off.
 It's on at first, and disabled without a login that finds structures. Its tooltip
 says when they were read, if EVE answered everything, and the `?` after it who
 may use them, and that EVE tells neither that nor which are online. Jumps are
@@ -2358,6 +2358,12 @@ crowd.
   "Wormhole closed 5m ago" in `text-secondary`, the mark struck through.
   With a wormhole and nobody reported, the card says "No recent hostiles".
 
+**A flag by a system's name** says that it's contested, whatever Map Filter is, unless
+the map shows the timers themselves: 14 px after the security status, then the time until the
+start or the defender's score. It's filled while the fight runs and an outline before, so
+its colour isn't the only sign, and quieter while the start is more than an hour away. "Sovereignty Timers"
+under Show turns off the flags and the list, and a `?` after it says so.
+
 **What's the player's, by a system's name.** After the security status, a tower
 and a wormhole if there's one, icons of 14 px in `text`, in this order: a house for a home
 station, two figures for a jump clone, `boxes` for assets (off at first: they
@@ -2371,8 +2377,9 @@ A name never has less room for them: names are placed first, and each has its
 icons only if nothing is where they'd go; if not, they're beside the system.
 The system pointed at shows them in any case. The options have a line for
 them, Show, a checkbox each: Home Station, Characters' Portraits, Jump
-Clones, Assets, and the legend has the same order. Ansiblex Routes comes last,
-but for what's only there in Nearby's rows, and is disabled without a login that allows it. If a login doesn't allow one of those that are on, a
+Clones, Assets, and the legend has the same order. Ansiblex Routes and then
+Sovereignty Timers come after them, and last what's only there in Nearby's rows.
+Ansiblex Routes is disabled without a login that allows it. If a login doesn't allow one of those that are on, a
 warning at the end says whose, with the way to Characters. If no login finds
 Ansiblexes, it's silent about them: the disabled option says why itself.
 The icon for assets is the only one of them that a press does something with,

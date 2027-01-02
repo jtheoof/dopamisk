@@ -52,7 +52,7 @@ use crate::intel::wormholes::Wormhole;
 use crate::map::about::About;
 use crate::map::bridges::{Line, Lines};
 use crate::map::chart::{Camera, Chart, Kind};
-use crate::map::colors::{Contested, Inputs, Mode, Painted};
+use crate::map::colors::{timer_says, Contested, Inputs, Inside, Mode, Painted};
 use crate::map::intel::{self, Layer};
 use crate::map::jump_range::{self, Ship};
 use crate::map::mining::Sites;
@@ -440,7 +440,7 @@ impl Screen for Map {
                 cx.notify();
             }),
             cx.observe(&shared.timers, |map, _, cx| {
-                if map.mode.filter() == Mode::Sovereignty {
+                if map.wants_timers() {
                     map.changed(cx);
                 }
             }),
@@ -1446,7 +1446,7 @@ impl Map {
     fn put_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         let set = move |s: &mut MapSettings| {
             s.colors = mode.filter().key().into();
-            if mode.filter() == Mode::Sovereignty {
+            if mode.filter() == Mode::Sovereignty && s.sovereignty_timers {
                 s.timers_open = mode == Mode::Timers;
             }
         };
@@ -1632,9 +1632,15 @@ impl Map {
     fn set_option(&mut self, set: fn(&mut MapSettings, bool), on: bool, cx: &mut Context<Self>) {
         set(&mut self.settings, on);
         self.shared.edit(cx, move |c| set(&mut c.map, on));
+        // Without the timers it's about who holds what.
+        if self.mode != mode_of(&self.settings) {
+            self.mode = mode_of(&self.settings);
+            self.changed(cx);
+        }
         self.look_for_bridges(cx);
         self.lay_bridges(cx);
         self.lay_own(cx);
+        self.look_at_timers(cx);
         cx.notify();
     }
 
@@ -1711,16 +1717,38 @@ impl Map {
         cx.notify();
     }
 
+    fn wants_timers(&self) -> bool {
+        self.settings.sovereignty_timers
+    }
+
+    /// Those with a flag. While the map has the timers, their circle says it.
+    fn flagged(&self) -> HashMap<usize, canvas::Contest> {
+        let now = now();
+        let inputs = self.inputs();
+        if self.mode == Mode::Timers || !self.settings.sovereignty_timers {
+            return HashMap::new();
+        }
+        // Of two in a system, the first counts.
+        let timers = self.timers.iter().rev();
+        let flag = |timer: &Contest| canvas::Contest {
+            inside: Inside::of_timer(timer, now),
+            says: timer_says(timer, &inputs.contested),
+        };
+        timers.map(|t| (t.system, flag(t))).collect()
+    }
+
     /// Have EVE asked for the sovereignty timers while they're shown, more
     /// often while a fight runs on the chart, and take what's known.
     fn look_at_timers(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.shown && self.mode.filter() == Mode::Sovereignty;
+        let wanted = self.shown && self.wants_timers();
         let now = now();
+        // With only flags, those of all New Eden aren't watched.
+        let watches = self.mode.filter() == Mode::Sovereignty || self.chart.kind != Kind::NewEden;
         let close = wanted.then(|| {
             let timers = self.shared.timers.read(cx);
             (self.timers, self.defenders) = (timers.all().to_vec().into(), timers.names.clone());
             let mut running = self.timers.iter().filter(|t| t.is_running(now));
-            running.any(|t| self.chart.node(t.system).is_some())
+            watches && running.any(|t| self.chart.node(t.system).is_some())
         });
         if close.is_none() {
             (self.timers, self.defenders) = Default::default();
@@ -1963,7 +1991,9 @@ const MOST_JUMPS: u32 = 10;
 /// What the map is about: its filter, or the timers that are listed with it.
 fn mode_of(settings: &MapSettings) -> Mode {
     match Mode::from_key(&settings.colors) {
-        Some(Mode::Sovereignty) if settings.timers_open => Mode::Timers,
+        Some(Mode::Sovereignty) if settings.timers_open && settings.sovereignty_timers => {
+            Mode::Timers
+        }
         mode => mode.unwrap_or(Mode::Security),
     }
 }
@@ -1975,6 +2005,23 @@ fn nearby_view(settings: &MapSettings) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_timers_are_shown_with_sovereignty() {
+        let mode = |colors: &str, timers_open, sovereignty_timers| {
+            mode_of(&MapSettings {
+                colors: colors.into(),
+                timers_open,
+                sovereignty_timers,
+                ..MapSettings::default()
+            })
+        };
+        assert_eq!(mode("sovereignty", true, true), Mode::Timers);
+        assert_eq!(mode("sovereignty", false, true), Mode::Sovereignty);
+        assert_eq!(mode("sovereignty", true, false), Mode::Sovereignty);
+        assert_eq!(mode("jumps", true, true), Mode::Jumps);
+        assert_eq!(mode("gone", true, true), Mode::Security);
+    }
 
     #[test]
     fn focus_shows_the_one_chosen_beside_follow() {
