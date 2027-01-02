@@ -395,10 +395,13 @@ with the zoom too, and from afar the map reads as colours alone:
   system's name and its intel, of 24 characters at most, then `…`. That's how
   many end before the next system's rings at 200 px. It comes last: where
   something is in the way it stays out, and no name moves for it.
-- **A system without any stays small**, 12 px at most, which makes the others
-  stand out. Not one with intel: it grows as they do, empty, so that hostiles
-  aren't lost among the numbers. In Security Status and Jump Range, which have
-  nothing in the circle, those are the only big ones.
+- **Jumps, ships, pods and NPC kills have their 0**, in the grey of a system
+  without any, as large as the others, its number as dim as can still be read.
+  Before EVE answered there's none: what isn't known isn't 0.
+- **A system without anything stays small**, 12 px at most, which makes the
+  others stand out. Not one with intel: it grows as they do, empty, so that
+  hostiles aren't lost among the numbers. In Security Status and Jump Range,
+  which have nothing in the circle, those are the only big ones.
 - **Pointed at**, from afar too, a system says in `text` what it is: "75 ships
   destroyed here in the last hour", "Sovereignty: Sample Coalition". Jumps are
   "through this system", as the card says how many jumps away it is too. On

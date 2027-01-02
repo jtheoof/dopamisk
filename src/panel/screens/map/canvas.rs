@@ -1913,6 +1913,8 @@ impl Scene {
     fn system_color(&self, system: usize) -> Hsla {
         match self.painted.systems.get(system).copied().flatten() {
             Some(c) => color(Rgb(c)),
+            // Its 0 is read on that, whatever is around it.
+            None if self.painted.inside(system).is_some() => color(quiet_fill(&self.tokens)),
             // Nothing to say: there, but quiet.
             None => self.quiet(),
         }
@@ -1964,10 +1966,10 @@ impl Scene {
         window: &Window,
     ) -> ShapedLine {
         let size = number_size(r);
-        let fill = self.painted.systems[system].map_or(self.tokens.map_system, Rgb);
-        let ink = match self.painted.hollow.systems.contains(&system) {
-            true => fill,
-            false => number_ink(fill),
+        let ink = match self.painted.systems[system].map(Rgb) {
+            Some(fill) if self.painted.hollow.systems.contains(&system) => fill,
+            Some(fill) => number_ink(fill),
+            None => quiet_ink(&self.tokens),
         };
         let room = room_in(r, size);
         let shaped = RefCell::new(shaped);
