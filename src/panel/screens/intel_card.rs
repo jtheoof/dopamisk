@@ -284,7 +284,7 @@ fn row(
     let mut in_flag = false;
     let words = |said: String| div().flex_1().min_w_0().truncate().child(said);
     let icon = |icon, ink| square().child(Icon::new(icon).size(size::ICON).text_color(color(ink)));
-    let ship = |id| picture(Some(Picture::Item(id)), icons::SHIP, look);
+    let ship = |id| picture(Some(Picture::Item(id)), icons::ship(), look);
     let name = |ship| {
         let ship = eve_data::types().get(ship);
         ship.map_or("Unknown ship", |s| s.name.as_str())
@@ -365,7 +365,7 @@ fn row(
                 n => format!("+{n} more ships"),
             };
             let parts = vec![
-                icon(icons::SHIP.into(), aside).into_any_element(),
+                icon(icons::ship(), aside).into_any_element(),
                 words(said).into_any_element(),
             ];
             (None, "".into(), parts)
@@ -614,7 +614,7 @@ fn flies(pilot: u64, flies: Flies, friend: bool, here: usize, look: &Look) -> An
         .child("·");
     let pictured = look
         .pictures
-        .then(|| picture(Some(Picture::Item(ship)), icons::SHIP, look));
+        .then(|| picture(Some(Picture::Item(ship)), icons::ship(), look));
     div()
         .id(("flies", pilot))
         .flex()

@@ -615,7 +615,14 @@ impl DroneGroups {
         }
     }
 
-    fn face(&self, item: u32, side: u32, instead: IconName, t: &Tokens, cx: &App) -> gpui::Div {
+    fn face(
+        &self,
+        item: u32,
+        side: u32,
+        instead: impl Into<Icon>,
+        t: &Tokens,
+        cx: &App,
+    ) -> gpui::Div {
         let pilots = self.shared.pilots.read(cx);
         let face = match pilots.drawn(Picture::Item(item), side) {
             Drawn::There(face) => Some(face),
@@ -1034,7 +1041,7 @@ impl Render for DroneGroups {
                 .flex()
                 .items_center()
                 .gap(size::S8)
-                .child(self.face(s.kind, side, icons::SHIP, &t, cx))
+                .child(self.face(s.kind, side, icons::ship(), &t, cx))
                 .child(
                     div()
                         .flex_1()

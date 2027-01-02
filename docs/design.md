@@ -1663,7 +1663,8 @@ are the pilots in Systems, where a press picks the row.
 Before a ship's picture is the symbol of its class, the map's, 16 px in
 `text-strong` as its name, and its tooltip says the class in words. A class
 players don't know has none. The symbol is always there, and so is the
-tooltip. Pictures are an option: without them the symbol alone is before the
+tooltip. Until the picture is there, the map's unknown ship is in its place, in
+`text-secondary`. Pictures are an option: without them the symbol alone is before the
 name, and nothing for a class that has none. In Intel's Systems both are in the name's
 colour: a friend's, or `text-secondary` once they're gone. A ship that was
 lost has them before its link.

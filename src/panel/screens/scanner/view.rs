@@ -1072,7 +1072,7 @@ fn ship_pictures(
             Drawn::Nothing | Drawn::Waiting => None,
         };
         let ink = color(t.text_secondary);
-        pictures.push(picture(there, size::CELL_PICTURE, icons::SHIP, ink));
+        pictures.push(picture(there, size::CELL_PICTURE, icons::ship(), ink));
         let flown = thousands(u64::from(ship.kills + ship.losses));
         said.push(match ship.losses {
             0 => format!("{} {flown}", about.name),
