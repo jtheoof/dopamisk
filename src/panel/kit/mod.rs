@@ -152,6 +152,8 @@ pub mod icons {
     pub const SYSTEM: IconName = IconName::Orbit;
     pub const PILOT: IconName = IconName::User;
     pub const SHIP: IconName = IconName::Rocket;
+    /// An NPC, as what's killed.
+    pub const NPC: IconName = IconName::Bot;
     pub const MINING: IconName = IconName::Pickaxe;
     /// A Sovereignty Hub that's fought over, or will be.
     pub const CONTESTED: IconName = IconName::Flag;
@@ -298,6 +300,21 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::PROBE)
     }
 
+    /// A ship, whatever its class.
+    pub fn ship() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::SHIP)
+    }
+
+    /// Who went through a system.
+    pub fn stargate() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::STARGATE)
+    }
+
+    /// A capsule: an egg with a window.
+    pub fn pod() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::POD)
+    }
+
     pub fn wormhole() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::WORMHOLE)
     }
@@ -342,6 +359,7 @@ pub mod assets {
             Settings,
             Orbit,
             Rocket,
+            Bot,
             Pickaxe,
             Flag,
             Power,
@@ -442,6 +460,44 @@ pub mod assets {
     pub const PROBE: &str = "icons/dopamisk/probe.svg";
     const PROBE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.300"><circle cx="8" cy="5.750" r="4.600"/><circle cx="5.400" cy="10.250" r="4.600"/><circle cx="10.600" cy="10.250" r="4.600"/></svg>"#;
 
+    /// The same drawing for a symbol, with the room around it that its family
+    /// has, and for an icon, without: as large as the others then.
+    macro_rules! drawing {
+        ($view:literal, $shape:ident) => {
+            concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox=""#,
+                $view,
+                r#"" stroke="black" stroke-width="1.3">"#,
+                $shape!(),
+                "</svg>"
+            )
+            .as_bytes()
+        };
+    }
+
+    /// The map's, for a ship nobody knows the class of.
+    macro_rules! unknown_ship {
+        () => {
+            r#"<path d="M8 2l1.5 4.500L13.5 10v1.500l-4-.8V13h-3v-2.300l-4 .8V10l4-3.500z" fill="none"/>"#
+        };
+    }
+    pub const UNKNOWN_SHIP_SVG: &[u8] = drawing!("0 0 16 16", unknown_ship);
+    pub const SHIP: &str = "icons/dopamisk/ship.svg";
+    const SHIP_SVG: &[u8] = drawing!("1.1 .6 13.8 13.8", unknown_ship);
+
+    /// As in EVE's overview, drawn by us.
+    macro_rules! stargate {
+        () => {
+            r#"<path d="M4.200 3.300A6 6 0 1 1 4.200 12.700" fill-opacity=".3" stroke-linecap="round"/><path d="M1.600 4.800 7.400 8l-5.800 3.200z" stroke="none"/>"#
+        };
+    }
+    pub const STARGATE_SVG: &[u8] = drawing!("0 0 16 16", stargate);
+    pub const STARGATE: &str = "icons/dopamisk/stargate.svg";
+    const STARGATE_ICON_SVG: &[u8] = drawing!("1.3 1.2 13.6 13.6", stargate);
+
+    pub const POD: &str = "icons/dopamisk/pod.svg";
+    const POD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 1.400c2.900 0 4.500 3.100 4.500 6.700s-1.700 6.500-4.500 6.500-4.500-2.900-4.500-6.500S5.100 1.400 8 1.400z" fill="none" stroke="currentColor" stroke-width="1.400"/><circle cx="8" cy="6.300" r="1.700" fill="currentColor"/></svg>"#;
+
     /// Like the one EVE's overview has for a wormhole, but our own drawing.
     pub const WORMHOLE: &str = "icons/dopamisk/wormhole.svg";
     pub const WORMHOLE_SVG: &[u8] = include_bytes!("../../../assets/wormhole.svg");
@@ -508,6 +564,15 @@ pub mod assets {
             }
             if path == PROBE {
                 return Ok(Some(Cow::Borrowed(PROBE_SVG)));
+            }
+            if path == SHIP {
+                return Ok(Some(Cow::Borrowed(SHIP_SVG)));
+            }
+            if path == STARGATE {
+                return Ok(Some(Cow::Borrowed(STARGATE_ICON_SVG)));
+            }
+            if path == POD {
+                return Ok(Some(Cow::Borrowed(POD_SVG)));
             }
             if path == WORMHOLE {
                 return Ok(Some(Cow::Borrowed(WORMHOLE_SVG)));

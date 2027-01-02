@@ -34,6 +34,7 @@ use crate::panel::kit::{assets, paint_ring, Part as Share};
 use crate::panel::screens::intel_card;
 use crate::panel::theme::{color, font, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
+use crate::pilots::pictures::{self, Look, Picture};
 use crate::sovereignty::timer::Timer;
 
 /// How far apart neighbours have to be, in pixels, for the names that
@@ -82,6 +83,8 @@ const NUMBERS: [(f32, Pixels); 5] = [
     (16.0, text::DETAIL),
     (0.0, text::COUNT),
 ];
+/// How much there is to see of a system with nothing to say.
+const QUIET: f32 = 0.6;
 /// A digit's height, in its size; and what's left free beside a number.
 const DIGIT: f32 = 0.72;
 const NUMBER_AIR: f32 = 0.8;
@@ -649,11 +652,11 @@ pub struct Contest {
 }
 
 /// A flag: filled while the fight runs.
-pub const FLAG: [Picture; 2] = [
+pub const FLAG: [Svg; 2] = [
     ("dopamisk/map-flag", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 15V1.500c3.500-2 6 1.800 10 0v7.500c-4 1.800-6.500-2-10 0" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round" stroke-linecap="round"/></svg>"#),
     ("dopamisk/map-flag-runs", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 15V1.500c3.500-2 6 1.800 10 0v7.500c-4 1.800-6.500-2-10 0" fill="currentColor" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round" stroke-linecap="round"/></svg>"#),
 ];
-type Picture = (&'static str, &'static [u8]);
+type Svg = (&'static str, &'static [u8]);
 
 /// What's mined at a site, and whether it's gone. None: there's no picture.
 type Ore = Option<(Arc<RenderImage>, bool)>;
@@ -1373,10 +1376,24 @@ pub fn reach(bounds: Bounds<Pixels>, gap: f32) -> Bounds<Pixels> {
 }
 
 /// Black or white, whichever is read better on `fill`.
-fn number_ink(fill: Rgb) -> Rgb {
+pub fn number_ink(fill: Rgb) -> Rgb {
     let inks = colors::INKS.map(Rgb);
     let [black, white] = inks.map(|ink| ink.contrast(fill));
     inks[usize::from(white > black)]
+}
+
+/// What's grey as there's nothing to say, or nothing there.
+pub fn quiet_fill(t: &Tokens) -> Rgb {
+    t.map_background.mix(t.map_system, QUIET)
+}
+
+/// For a 0 on that: as quiet as still can be read.
+pub fn quiet_ink(t: &Tokens) -> Rgb {
+    let fill = quiet_fill(t);
+    let ink = number_ink(fill);
+    let dimmer = (0..10).map(|step| fill.mix(ink, step as f32 / 10.0));
+    let mut read = dimmer.filter(|ink| ink.contrast(fill) >= 4.5);
+    read.next().unwrap_or(ink)
 }
 
 fn ring(at: XY, r: f32, width: f32, ink: Hsla, window: &mut Window) {
@@ -1615,6 +1632,21 @@ fn timer_said(
     shaped
 }
 
+/// The picture of a holder's logo, `side` pixels wide, and that.
+pub fn logo_of(holder: Holder, side: u32) -> (Picture, u32) {
+    let (look, id) = match holder {
+        Holder::Alliance(id) => (Look::Alliance, id),
+        // Factions have theirs among the corporations'.
+        Holder::Faction(id) => (Look::Corporation, id),
+    };
+    let picture = match look {
+        _ if side > pictures::SIDE => Picture::Large(look, id),
+        Look::Alliance => Picture::Alliance(id),
+        _ => Picture::Corporation(id),
+    };
+    (picture, side)
+}
+
 /// The circle of a timer as it is on the map, `r` in radius, for a list.
 pub fn timer_circle(timer: &Timer, now: i64, r: f32, t: Tokens) -> impl IntoElement {
     let inside = Inside::of_timer(timer, now);
@@ -1670,6 +1702,12 @@ pub fn radius_of(painted: &Painted, intel: &Layer, system: usize, gap: f32) -> f
         None if !intel.contains_key(&system) => radius(gap),
         _ => radius_filled(gap),
     }
+}
+
+/// The most that is at this zoom, whatever the map is about: what's beside a
+/// system goes by it, and stays where it is when that changes.
+pub fn widest(gap: f32) -> f32 {
+    radius_filled(gap).max(TIMER)
 }
 
 /// Whether circles are big enough at this zoom for what's in them.
@@ -1940,7 +1978,7 @@ impl Scene {
     }
 
     fn quiet(&self) -> Hsla {
-        color(self.tokens.map_system).opacity(0.6)
+        color(self.tokens.map_system).opacity(QUIET)
     }
 
     /// The dot of a system, `r` in radius.
@@ -3729,6 +3767,35 @@ mod tests {
         }
         // From afar all are the same.
         assert_eq!(of(3, GROWS), of(4, GROWS));
+    }
+
+    #[test]
+    fn what_is_beside_a_system_stays_with_every_filter() {
+        let (data, types) = (crate::eve_data::universe(), crate::eve_data::types());
+        let reported = Intel::new(&[], data, types, &Default::default());
+        let insides = [
+            None,
+            Some(Inside::Count(0)),
+            Some(Inside::Count(12_841)),
+            Some(Inside::Holder(Holder::Alliance(1))),
+            Some(Inside::Starts(60)),
+            Some(Inside::Runs(None)),
+        ];
+        let layers = [Layer::new(), Layer::from([(0, reported)])];
+        for gap in (2..=400).map(|gap| gap as f32) {
+            for (inside, intel) in insides
+                .iter()
+                .flat_map(|i| layers.iter().map(move |l| (i, l)))
+            {
+                let painted = Painted {
+                    inside: vec![*inside],
+                    ..Painted::default()
+                };
+                // Room for it, and the line to the card goes as far or farther.
+                let r = radius_of(&painted, intel, 0, gap);
+                assert!(r <= widest(gap), "{gap}: {inside:?}");
+            }
+        }
     }
 
     #[test]

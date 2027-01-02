@@ -191,6 +191,10 @@ if [ "${THEME:-}" = sovereignty ]; then
     click 1190 20 "$W" 0
     sleep 4
     shot map-filter "$W"
+    # The card of one that's contested.
+    click 279 475 "$W"
+    sleep 2
+    shot map-card "$W"
     exit
 fi
 if [ "${THEME:-}" = timers ]; then

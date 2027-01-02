@@ -5,6 +5,7 @@
 use gpui::{svg, Hsla, Styled as _, Svg};
 
 use crate::map::ships::{Class, Ship};
+use crate::panel::kit::assets;
 use crate::panel::theme::size;
 use crate::panel::tokens::{Rgb, Tokens};
 
@@ -132,10 +133,8 @@ fn both(class: Class) -> (&'static str, [&'static [u8]; 2]) {
             "industrial-command",
             r#"<path d="M5 2.5h6l2 2V14l-2-2.5H5L3 14V4.5z"/>"#
         ),
-        Class::Unknown => symbol!(
-            "unknown-ship",
-            r#"<path d="M8 2l1.5 4.500L13.5 10v1.500l-4-.8V13h-3v-2.300l-4 .8V10l4-3.500z" fill-opacity="0"/>"#
-        ),
+        // Only an outline, whoever flies it.
+        Class::Unknown => ("dopamisk/ship-unknown-ship", [assets::UNKNOWN_SHIP_SVG; 2]),
         // EVE has one for both.
         Class::Freighter | Class::CapitalIndustrial => symbol!(
             "freighter",

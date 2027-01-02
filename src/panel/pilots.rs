@@ -103,6 +103,8 @@ pub enum Viewer {
     MapOres,
     /// The logos of who holds the systems there.
     MapHolders,
+    /// That of who holds the system its card is about.
+    MapCard,
     /// Theirs on the way to what a notification is about.
     NotificationFaces,
     /// Whose holds are nearly full, what they fly and what's in them.

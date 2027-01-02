@@ -120,6 +120,14 @@ impl Mode {
         )
     }
 
+    /// How many there are of what it counts, and the colour that has on the
+    /// map, if any.
+    pub fn counted(self, activity: &Activity) -> Option<(u32, Option<u32>)> {
+        let (count, from, colors) = self.scale()?;
+        let n = count(activity);
+        Some((n, step(&from, &colors, n)))
+    }
+
     fn scale(self) -> Option<Scale> {
         match self {
             Mode::Jumps => Some((|a| a.jumps, [1, 10, 25, 50, 250], BUSY)),
@@ -471,6 +479,18 @@ pub fn notes(mode: Mode, inputs: &Inputs, system: usize, all: bool, now: i64) ->
     note.into_iter().collect()
 }
 
+/// What so many are, of those a mode counts: jumps there, not how far it is.
+pub fn said_of(mode: Mode, n: u32) -> String {
+    let (what, did) = match mode {
+        Mode::Jumps => ("jump", "through this system"),
+        Mode::NpcKills => ("NPC", "killed here"),
+        Mode::Pods => ("pod", "destroyed here"),
+        _ => ("ship", "destroyed here"),
+    };
+    let s = if n == 1 { "" } else { "s" };
+    format!("{} {what}{s} {did} in the last hour", thousands(n.into()))
+}
+
 fn note(mode: Mode, inputs: &Inputs, system: usize, all: bool) -> Option<String> {
     if let Some((count, ..)) = mode.scale() {
         let n = inputs
@@ -480,22 +500,7 @@ fn note(mode: Mode, inputs: &Inputs, system: usize, all: bool) -> Option<String>
             .get(&system)
             .map_or(0, count);
         // The number is in its circle.
-        if n == 0 || !all {
-            return None;
-        }
-        let what = match mode {
-            Mode::Jumps => "jump",
-            Mode::NpcKills => "NPC kill",
-            Mode::Pods => "pod",
-            _ => "ship",
-        };
-        let s = if n == 1 { "" } else { "s" };
-        let lost = match mode {
-            Mode::Kills | Mode::Pods => " destroyed",
-            _ => "",
-        };
-        let n = thousands(n.into());
-        return Some(format!("{n} {what}{s}{lost} in the last hour"));
+        return (n > 0 && all).then(|| said_of(mode, n));
     }
     match mode {
         Mode::Sovereignty => {
@@ -731,7 +736,7 @@ mod tests {
             contested: Contested::default(),
         };
         let said = |system| note(Mode::Jumps, &inputs, system, true);
-        let nine = Some("9 jumps in the last hour".into());
+        let nine = Some("9 jumps through this system in the last hour".into());
         assert_eq!((said(0), said(1)), (None, nine));
         assert!(said(3).unwrap().starts_with("5,000 jumps"));
         // Its circle has the number.
@@ -784,10 +789,10 @@ mod tests {
             contested: Contested::default(),
         };
         let said = |system| note(Mode::Kills, &inputs, system, true);
-        let one = Some("1 ship destroyed in the last hour".into());
+        let one = Some("1 ship destroyed here in the last hour".into());
         assert_eq!((said(0), said(1)), (None, one));
         // They have a filter of their own.
-        let nine = Some("9 pods destroyed in the last hour".into());
+        let nine = Some("9 pods destroyed here in the last hour".into());
         assert_eq!(note(Mode::Pods, &inputs, 0, true), nine);
     }
 

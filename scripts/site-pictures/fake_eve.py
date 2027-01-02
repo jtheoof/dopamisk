@@ -1,4 +1,4 @@
-# A made-up EVE inside the box: it only knows which ship the made-up characters fly, in the box for the Notifications window what it told them, in the one for Contracts those, in the one for the Intel Scanner a Local full of pilots, and in the one for Opportunities their corporations' projects. Its key is made here, at each start.
+# A made-up EVE inside the box: it only knows which ship the made-up characters fly and what's counted in each system, in the box for the Notifications window what it told them, in the one for Contracts those, in the one for the Intel Scanner a Local full of pilots, and in the one for Opportunities their corporations' projects. Its key is made here, at each start.
 import json, os, sys, time, base64, http.server, pathlib
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives import hashes
@@ -60,6 +60,29 @@ if os.environ.get("THEME") == "opportunities":
 SHIP = {"90000001": 22544, "90000002": 22548, "90000003": 22548, "90000004": 17478}
 
 
+def counted(path):
+    """The last hour's jumps and kills in every system, made up. None: it's
+    about something else."""
+    if path[-1] not in ("system_jumps", "system_kills"):
+        return None
+    hour = []
+    for system, *_ in json.loads(pathlib.Path("/seed/universe.json").read_text())["systems"]:
+        some = system * 2654435761 % 2**32 // 2**7
+        if path[-1] == "system_jumps":
+            hour.append(dict(system_id=system, ship_jumps=some % 97))
+            continue
+        ships = max(0, some // 97 % 9 - 4)
+        hour.append(
+            dict(
+                system_id=system,
+                ship_kills=ships,
+                pod_kills=ships // 2,
+                npc_kills=some // 900 % 1400,
+            )
+        )
+    return hour
+
+
 def who(head):
     """The character whose token this is, if there's one."""
     if not head:
@@ -107,6 +130,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if pilots and (said := pilots.get(p)) is not None:
             return s.out(200, said)
         if held and (said := held.get(p)) is not None:
+            return s.out(200, said)
+        if (said := counted(p)) is not None:
             return s.out(200, said)
         if p[-1] == "ship":
             return s.out(200, dict(ship_item_id=1, ship_name="Example", ship_type_id=SHIP[p[-2]]))

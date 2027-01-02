@@ -2,6 +2,7 @@
 //! 1.3: outlines a little filled, or filled whole.
 
 use super::pictures::Sign;
+use crate::panel::kit::assets;
 
 macro_rules! sign {
     ($name:ident, $shapes:literal) => {
@@ -79,10 +80,7 @@ sign!(
     MOON,
     r#"<circle cx="7" cy="8.3" r="4.8" fill="black" fill-opacity=".3"/><circle cx="11.8" cy="5" r="1.9" fill="black" stroke="none"/>"#
 );
-sign!(
-    STARGATE,
-    r#"<path d="M4.200 3.300A6 6 0 1 1 4.200 12.700" fill="black" fill-opacity=".3"/><path d="M1.600 4.800 7.400 8l-5.800 3.200z" fill="black" stroke="none"/>"#
-);
+pub(super) const STARGATE: Sign = Sign::Own(assets::STARGATE_SVG);
 sign!(
     GATE_SHUT,
     r#"<circle cx="8" cy="8" r="5.8"/><path d="M2.500 6.400h11v3.200h-11z" fill="black" stroke="none"/>"#

@@ -280,6 +280,10 @@ pub struct Map {
     data: &'static Universe,
     settings: MapSettings,
     mode: Mode,
+    before: Before,
+    /// A card had the map show the timers: their list, which would push that
+    /// card away, stays shut until it's asked for.
+    list_waits: bool,
     ship: Ship,
     tab: Tab,
     /// The tab drawn last.
@@ -460,6 +464,8 @@ impl Screen for Map {
             shared: shared.clone(),
             data,
             mode: mode_of(&settings),
+            before: Before::default(),
+            list_waits: false,
             ship: Ship::from_key(&settings.ship).unwrap_or(Ship::Capital),
             tab,
             drawn: tab,
@@ -1415,7 +1421,10 @@ impl Map {
         cx.notify();
     }
 
+    /// Chosen as the map's filter: there's nothing to go back to from it.
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.before = Before::default();
+        self.list_waits = false;
         // With the timers listed, if they were.
         let mode = match mode == Mode::Sovereignty && self.settings.timers_open {
             true => Mode::Timers,
@@ -1427,6 +1436,8 @@ impl Map {
     /// Shows where the sovereignty timers are and lists them, or who holds
     /// what.
     fn show_timers(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.before = Before::default();
+        self.list_waits = false;
         let mode = if on { Mode::Timers } else { Mode::Sovereignty };
         self.put_mode(mode, cx);
     }
@@ -1441,6 +1452,33 @@ impl Map {
         !self.shows_regions()
             && canvas::lights_fights(gap, self.rows.is_some())
             && self.chart.nodes.iter().any(in_one)
+    }
+
+    /// Whether the map is about that, as a system's card has it.
+    fn is_lit(&self, mode: Mode, system: usize) -> bool {
+        let from_there = || self.from.or(self.home) == Some(system);
+        self.mode == mode && (mode != Mode::JumpRange || from_there())
+    }
+
+    /// Whether the map is about the sites to mine, or a click on a card goes
+    /// back to that: they're on the cards until then.
+    fn is_mining(&self) -> bool {
+        self.mode == Mode::Mining || self.before.0.contains(&Mode::Mining)
+    }
+
+    /// A system's card shows something on the map, or goes back if that's
+    /// what the map is about. `in_way`: the list of timers would push it away.
+    fn filter_by(&mut self, mode: Mode, system: usize, in_way: bool, cx: &mut Context<Self>) {
+        self.list_waits = in_way;
+        if self.is_lit(mode, system) {
+            let before = self.before.back();
+            return self.put_mode(before, cx);
+        }
+        if mode == Mode::JumpRange {
+            self.set_from(Some(system), cx);
+        }
+        self.before.leave(self.mode, mode);
+        self.put_mode(mode, cx);
     }
 
     fn put_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
@@ -1544,6 +1582,7 @@ impl Map {
             wormhole: hole.cloned(),
             holder,
             jumps: intel.jumps.get(&system).copied(),
+            from: None,
             mine: (!mine.is_empty()).then(|| {
                 let are = if mine.len() == 1 { "is" } else { "are" };
                 format!("{} {are}", mine.join(", ")).into()
@@ -1634,6 +1673,7 @@ impl Map {
         self.shared.edit(cx, move |c| set(&mut c.map, on));
         // Without the timers it's about who holds what.
         if self.mode != mode_of(&self.settings) {
+            self.before = Before::default();
             self.mode = mode_of(&self.settings);
             self.changed(cx);
         }
@@ -1696,7 +1736,11 @@ impl Map {
         cx.notify();
         let wanted = self.shared.config(cx).map.clone();
         if wanted != self.settings {
-            self.mode = mode_of(&wanted);
+            let mode = mode_of(&wanted);
+            if mode != self.mode {
+                (self.mode, self.before) = (mode, Before::default());
+                self.list_waits = false;
+            }
             self.ship = Ship::from_key(&wanted.ship).unwrap_or(Ship::Capital);
             // Open tabs stay as they are: they're this window's.
             self.settings = wanted;
@@ -1954,7 +1998,7 @@ impl Map {
     /// What ore is worth, while there are sites to show: EVE has other
     /// prices once an hour at most.
     fn ask_prices(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.shown && self.mode == Mode::Mining && !self.sites.is_empty();
+        let wanted = self.shown && self.is_mining() && !self.sites.is_empty();
         if !wanted || self.prices_next.is_none_or(|next| now() < next) {
             return;
         }
@@ -1984,6 +2028,32 @@ impl Map {
     }
 }
 
+/// The filters to go back to from those a card set, the last one first.
+#[derive(Default)]
+struct Before(Vec<Mode>);
+
+impl Before {
+    /// The map was about `now` until it's about `next`.
+    fn leave(&mut self, now: Mode, next: Mode) {
+        if now != next {
+            // Each once: going back always ends.
+            self.0.retain(|mode| ![now, next].contains(mode));
+            self.0.push(now);
+        }
+    }
+
+    /// Where going back leads.
+    fn mode(&self) -> Mode {
+        self.0.last().copied().unwrap_or(Mode::Security)
+    }
+
+    fn back(&mut self) -> Mode {
+        let mode = self.mode();
+        self.0.pop();
+        mode
+    }
+}
+
 /// The most jumps around a system: a row past it would be too long to
 /// read.
 const MOST_JUMPS: u32 = 10;
@@ -2005,6 +2075,26 @@ fn nearby_view(settings: &MapSettings) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_click_goes_back_to_the_filter_before() {
+        let mut before = Before::default();
+        assert_eq!(before.back(), Mode::Security, "nothing before");
+        before.leave(Mode::Sovereignty, Mode::Jumps);
+        assert_eq!(before.mode(), Mode::Sovereignty);
+        assert_eq!(before.back(), Mode::Sovereignty);
+        assert_eq!(before.mode(), Mode::Security, "and no further");
+        // The jump range from another system: still the same filter.
+        before.leave(Mode::Mining, Mode::JumpRange);
+        before.leave(Mode::JumpRange, Mode::JumpRange);
+        assert_eq!(before.back(), Mode::Mining);
+        // From one to another and back again, it ends where it began.
+        before.leave(Mode::Sovereignty, Mode::Jumps);
+        before.leave(Mode::Jumps, Mode::Kills);
+        before.leave(Mode::Kills, Mode::Jumps);
+        let back = [(); 3].map(|_| before.back());
+        assert_eq!(back, [Mode::Kills, Mode::Sovereignty, Mode::Security]);
+    }
 
     #[test]
     fn the_timers_are_shown_with_sovereignty() {

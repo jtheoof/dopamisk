@@ -10,6 +10,7 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 
+use super::filters::{funnel, Said};
 use super::menu::From;
 use super::MapView;
 use crate::alerts::kind;
@@ -26,22 +27,19 @@ use crate::mining::full::{amount, each_m3, each_there, families, from, ores, sou
 use crate::mining::price::{Priced, Prices, Terms};
 use crate::mining::time::span;
 use crate::mining::words::short;
-use crate::panel::kit::{
-    frame, icons, square, Button, ButtonRow, HelpIcon, Link, Tip as _, Truncated,
-};
+use crate::panel::kit::{frame, icons, square, Button, HelpIcon, Link, Tip as _, Truncated};
 use crate::panel::pilots::Drawn;
-use crate::panel::screens::intel_card;
+use crate::panel::screens::intel_card::{self, inked};
+use crate::panel::screens::map::canvas;
 use crate::panel::screens::map::canvas::Shown;
 use crate::panel::screens::map::own::{self, Own};
 use crate::panel::screens::map::popup::{self, rule, RULE};
-use crate::panel::screens::map::{canvas, Map, Tab};
 use crate::panel::screens::site_sources::{self, Mark, Sources};
 use crate::panel::screens::{fight, tackled};
 use crate::panel::theme::{color, size, text, GONE};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
-use crate::scanner::thousands;
 use crate::sovereignty::timer::{clock, left, Timer};
 
 /// The most sites to mine in the card: a website could list any number.
@@ -65,12 +63,6 @@ const ASIDE: gpui::Pixels = size::S16;
 
 /// What's known of a system: words for it, its icon on the map, and what.
 type Fact = (&'static str, Option<Own>, String);
-
-/// The facts a filter of the map counts.
-const JUMPS: &str = "Jumps, Last Hour";
-const SHIPS: &str = "Ships Destroyed";
-const PODS: &str = "Pods Destroyed";
-const NPCS: &str = "NPC Kills";
 
 /// All the intel of the system picked: what's there now, and what was.
 pub(super) struct Details {
@@ -255,6 +247,17 @@ fn earlier_rows(
     (rows.into_any_element(), focused.is_some())
 }
 
+/// What was heard of a system: its name, how many are there, other lines of
+/// it, and the rows.
+struct Heard {
+    name: Stateful<Div>,
+    summary: Div,
+    /// The summary in words.
+    said: String,
+    lines: Div,
+    rows: Vec<AnyElement>,
+}
+
 /// A part of the card, after a line.
 fn ruled(part: Div, t: &Tokens) -> [Div; 2] {
     [rule(t), part]
@@ -298,42 +301,21 @@ impl MapView {
         }))
     }
 
-    /// What's known of a system besides its intel: words for it, and what.
+    /// What the player has in a system, and its stations: words for it, and
+    /// what.
     fn facts(&self, system: usize, cx: &gpui::App) -> Vec<Fact> {
         let map = self.state.read(cx);
-        let s = &map.data.systems[system];
-        let mut facts = Vec::new();
-        if let Some(region) = map.data.region(s.region) {
-            facts.push(("Region", region.name.clone()));
-        }
-        if let Some(home) = map.home.filter(|&h| h != system && map.is_on_map(h)) {
-            let far = map.data.systems[home].light_years(s);
-            facts.push(("Distance", format!("{far:.2} ly")));
-        }
-        if let Some(activity) = &map.status.activity {
-            let a = activity.get(&system).copied().unwrap_or_default();
-            let counts = [
-                (JUMPS, a.jumps),
-                (SHIPS, a.ships),
-                (PODS, a.pods),
-                (NPCS, a.npc_kills),
-            ];
-            facts.extend(counts.map(|(label, n)| (label, thousands(n.into()))));
-        }
-        let mut facts: Vec<Fact> = (facts.into_iter())
-            .map(|(label, said)| (label, None, said))
-            .collect();
         let places = &map.shared.places.read(cx).known;
         let wanted = own::wanted(&map.settings);
-        facts.extend(own::facts(&wanted, system, places.known_in(system)));
-        facts
+        own::facts(&wanted, system, places.known_in(system))
     }
 
-    /// The sites to mine in a system, while that's what the map is about.
+    /// The sites to mine in a system, while that's what the map is about,
+    /// or what its cards can go back to.
     fn sites_of<'a>(&self, system: usize, cx: &'a gpui::App) -> Option<&'a Vec<Site>> {
         let map = self.state.read(cx);
         let sites = map.sites.get(&system).filter(|s| !s.is_empty());
-        sites.filter(|_| map.mode == Mode::Mining)
+        sites.filter(|_| map.is_mining())
     }
 
     /// How high the intel's rows and the sites are, and all of the card;
@@ -345,22 +327,15 @@ impl MapView {
             .map_or(0.0, |s| sites_high(s.len()));
         let sites = sites.min(size::PREVIEW_MAX.into());
         let shown = rows_high(rows.min(ROWS));
-        let fact = f32::from(size::MAP_FACT);
-        let facts = self.facts(system, cx).len() as f32 * fact;
-        let alone = self.state.read(cx).shared.status.read(cx).one_window;
-        let lines = self
-            .ways_of(system, cx)
-            .len()
-            .div_ceil(self.ways_in_a_row(system, cx));
-        let buttons = lines as f32
-            + if alone {
-                0.0
-            } else {
-                self.intel_lines(system, cx) as f32
-            };
+        let facts = match self.facts(system, cx).len() {
+            0 => 0.0,
+            n => f32::from(size::S4) + n as f32 * f32::from(size::MAP_FACT),
+        };
         let held = self.held_high(system, cx);
         let contest = self.contest_high(system, cx);
-        let ruled = [contest > 0.0, held > 0.0, shown > 0.0, sites > 0.0, true];
+        let counts = self.counts_high(cx);
+        let last = counts + facts > 0.0;
+        let ruled = [contest > 0.0, held > 0.0, shown > 0.0, sites > 0.0, last];
         let rules = ruled.iter().filter(|r| **r).count() as f32;
         // A line more where somebody watches.
         let watched = self.state.read(cx).eyes.contains_key(&system);
@@ -368,14 +343,15 @@ impl MapView {
         let bridged = self.state.read(cx).bridge_of(system).is_some();
         let hole = self.state.read(cx).shared.intel.read(cx).wormhole(system);
         let rest = f32::from(size::S4 * 3. + size::LINE * 2.)
-            + rows_high(2 + [watched, bridged, hole.is_some()].iter().filter(|l| **l).count())
+            + self.header_high(system, cx)
+            + rows_high(1 + [watched, bridged, hole.is_some()].iter().filter(|l| **l).count())
             + rules * RULE
             // Off the line below.
             + if sites > 0.0 { f32::from(size::S4) } else { 0.0 }
             + facts
             + contest
             + held
-            + buttons * f32::from(size::FORM_ROW);
+            + counts;
         let least = rest + shown.min(rows_high(FEW_ROWS)) + sites.min(FEW_SITES);
         (shown, sites, rest + shown + sites, least)
     }
@@ -386,6 +362,13 @@ impl MapView {
         timers.iter().find(|timer| timer.system == system)
     }
 
+    /// Whether the defender isn't whom the card says holds it already.
+    fn says_defender(&self, timer: &Timer, cx: &gpui::App) -> bool {
+        let holders = self.state.read(cx).status.holders.as_ref();
+        let holder = holders.and_then(|holders| holders.get(&timer.system));
+        holder.map(|holder| holder.id()) != timer.defender
+    }
+
     fn contest_high(&self, system: usize, cx: &gpui::App) -> f32 {
         let Some(timer) = self.contest_of(system, cx) else {
             return 0.0;
@@ -394,13 +377,23 @@ impl MapView {
             Some(_) => fight::high(),
             None => 0.0,
         };
-        // What it is, and who defends.
-        stands + f32::from(size::MAP_FACT * 2.)
+        let defends = self.says_defender(timer, cx);
+        // What it is, and who defends, in a frame with room under it.
+        let lines = 1. + f32::from(u8::from(defends));
+        stands + f32::from(size::MAP_FACT * lines + size::LINE * 2. + size::S4)
     }
 
     /// How the fight over its Sovereignty Hub stands, or when it starts.
-    fn contest(&self, system: usize, t: &Tokens, cx: &gpui::App) -> Option<Div> {
-        let timer = self.contest_of(system, cx)?;
+    fn contest(
+        &self,
+        system: usize,
+        t: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let timer = self.contest_of(system, cx)?.clone();
+        let (timer, defends) = (&timer, self.says_defender(&timer, cx));
+        let lit = self.state.read(cx).is_lit(Mode::Timers, system);
         let now = now();
         let row = || {
             div()
@@ -415,7 +408,9 @@ impl MapView {
             true => format!("Running since {clock}"),
             false => format!("In {}, {clock}", left(timer.start - now)),
         };
-        let flag = gpui_component::Icon::new(icons::CONTESTED).size(size::ICON);
+        // Filled while it runs, as on the map.
+        let flag = canvas::FLAG[usize::from(timer.is_running(now))].1;
+        let flag = gpui::svg().data(flag).flex_none().size(size::ICON);
         let what = div()
             .flex()
             .flex_none()
@@ -426,25 +421,46 @@ impl MapView {
             .child("Sovereignty Hub");
         let names = &self.state.read(cx).defenders;
         let name = timer.defender.and_then(|id| names.get(&id)).cloned();
+        let spoken = [
+            Some("Sovereignty Hub".to_string()),
+            Some(format!("{when} EVE time")),
+            name.as_ref().map(|name| format!("{name} defends")),
+            fight::say(timer, now),
+        ];
+        let spoken = spoken.into_iter().flatten().collect::<Vec<_>>().join(". ");
+        // All that's in it can be read there.
+        let tip = String::new();
         let name = name.unwrap_or_else(|| "Unknown".into());
-        let quiet = color(t.text_secondary);
         let part = div()
             .flex()
             .flex_col()
             .flex_none()
-            .px(size::S8)
+            .px(size::S4)
             .child(
                 row()
                     .child(what)
-                    .child(div().min_w_0().child(Truncated::new("contest", when))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_right()
+                            .truncate()
+                            .child(when.clone()),
+                    )
+                    .children(lit.then(|| funnel(t))),
             )
             .children(fight::stands(timer, now, t))
-            .child(
-                row()
-                    .child(div().flex_none().text_color(quiet).child("Defender"))
-                    .child(div().min_w_0().child(Truncated::new("defender", name))),
-            );
-        Some(part)
+            .when(defends, |part| {
+                part.child(
+                    row()
+                        .child(inked(div().flex_none(), t.text_secondary, t).child("Defender"))
+                        .child(div().min_w_0().truncate().child(name)),
+                )
+            });
+        // In line with the others: the frame goes around it.
+        let said = Said { tip, spoken };
+        let part = self.filters(part, Mode::Timers, system, said, window, cx);
+        Some(div().flex_none().px(size::S4).pb(size::S4).child(part))
     }
 
     /// The room for those of mine who are held there, or were lately.
@@ -484,7 +500,7 @@ impl MapView {
         };
         let ships = map.settings.ships_around
             && (map.intel.get(&card.system)).is_some_and(|i| !i.ships.is_empty());
-        let r = map.radius_of(card.system, gap);
+        let r = canvas::widest(gap);
         let around = canvas::clearance(r, gap, ships);
         let system = (
             (at.0 - around, at.1 - around),
@@ -493,7 +509,7 @@ impl MapView {
         let taken = self.covered(size, cx).into_iter();
         let taken = taken
             .chain(self.buttons_at.get())
-            .chain(self.timers_cover(cx));
+            .chain(self.timers_by_card(cx));
         let taken: Vec<Area> = taken.chain([self.feed_area(cx), system]).collect();
         let (area, more) = grown(card.area, more, least, size.1, &taken);
         Some(Card { area, more, ..card })
@@ -536,7 +552,7 @@ impl MapView {
 
     /// As wide as the system's popup, narrower when no pilot is named; not
     /// with sites, whose names take room.
-    fn card_wide(&self, system: usize, cx: &gpui::App) -> gpui::Pixels {
+    pub(super) fn card_wide(&self, system: usize, cx: &gpui::App) -> gpui::Pixels {
         let details = self.details.as_ref();
         let wide = details.map_or(size::MAP_CARD, |(_, d)| d.width());
         // Nor with the two buttons of one who's held.
@@ -560,7 +576,7 @@ impl MapView {
         let (beside, feed) = (self.beside(cx), self.feed_area(cx));
         let (list, timers) = (
             self.covered(map.lens.borrow().size, cx),
-            self.timers_cover(cx),
+            self.timers_by_card(cx),
         );
         let mut lens = map.lens.borrow_mut();
         lens.go(&map.chart, map.rows.as_deref());
@@ -588,7 +604,7 @@ impl MapView {
         let settle = asked.unwrap_or(other && seen);
         let ships = map.settings.ships_around
             && (map.intel.get(&picked)).is_some_and(|i| !i.ships.is_empty());
-        let r = map.radius_of(picked, gap);
+        let r = canvas::widest(gap);
         let aside = canvas::aside(r, gap, ships);
         let wide = self.card_wide(picked, cx);
         // One with a pilot's ship is no wider than what the list leaves,
@@ -740,18 +756,22 @@ impl MapView {
         t: &Tokens,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Stateful<Div>, Div, Vec<AnyElement>) {
+    ) -> Heard {
         let details = self.details.as_ref().map(|(_, details)| details.clone());
-        let (title, summary, rows, row) = self.state.update(cx, |map, cx| {
+        let (name, summary, said, lines, rows, row) = self.state.update(cx, |map, cx| {
             let mut head = map.head(system, cx);
+            let away = map.away(system, cx);
+            head.jumps = away.as_ref().and_then(|away| away.jumps);
+            head.from = away.and_then(|away| away.says(map.data)).map(Into::into);
             if let (false, Some(details)) = (head.heard, &details) {
                 // All there was is over.
                 (head.heard, head.clear, head.time) = (true, true, details.now.time);
             }
             map.with_look(t, true, cx, |look, cx| {
                 let pilots = details.as_ref().map_or(&[][..], |d| &d.now.pilots);
-                let title = popup::title(&head, look, window, cx);
+                let name = popup::name(&head, look, window, cx);
                 let summary = popup::summary(&head, pilots, look);
+                let said = popup::say_summary(&head, look.now, t);
                 let watch = (head.watch.as_ref()).map(|w| {
                     let name = &map.data.systems[system].name;
                     let watching = w.id.clone().map(|id| intel_card::Watching {
@@ -767,11 +787,10 @@ impl MapView {
                     });
                     popup::watch_line(w, look).children(watching.map(|w| w.bell(system, name)))
                 });
-                let summary = div()
+                let lines = div()
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .child(summary)
                     .children(watch)
                     .children((head.bridge.clone()).map(|said| popup::bridge_line(said, t)))
                     .children(
@@ -787,14 +806,20 @@ impl MapView {
                     row = row.or(focused.then_some(rows.len()));
                     rows.push(earlier);
                 }
-                (title, summary, rows, row)
+                (name, summary, said, lines, rows, row)
             })
         });
         if let Some(row) = row.filter(|_| row != self.row) {
             self.rows.scroll_to_item(row);
         }
         self.row = row;
-        (title, summary, rows)
+        Heard {
+            name,
+            summary,
+            said,
+            lines,
+            rows,
+        }
     }
 
     /// What's known of the system picked, and where to go from it.
@@ -812,7 +837,13 @@ impl MapView {
             self.rows.set_offset(gpui::Point::default());
         }
         let (rows_high, sites_high, ..) = self.heights(system, cx);
-        let (title, summary, rows) = self.heard(system, t, window, cx);
+        let Heard {
+            name: link,
+            summary,
+            said,
+            lines,
+            rows,
+        } = self.heard(system, t, window, cx);
         // Only these scroll: what's around them is always there.
         let rows = (!rows.is_empty()).then(|| {
             let rows = div()
@@ -835,28 +866,11 @@ impl MapView {
         // Alone in its process, the map has no Assets.
         let alone = self.state.read(cx).shared.status.read(cx).one_window;
         let id = self.state.read(cx).data.systems[system].id;
-        // What the map's filter counts.
-        let counted = match self.state.read(cx).mode {
-            Mode::Jumps => Some(JUMPS),
-            Mode::Kills => Some(SHIPS),
-            Mode::Pods => Some(PODS),
-            Mode::NpcKills => Some(NPCS),
-            _ => None,
-        };
         let facts = self
             .facts(system, cx)
             .into_iter()
             .map(|(label, own, value)| {
-                let chosen = Some(label) == counted;
-                let value = match chosen {
-                    true if !label.ends_with("Last Hour") => format!("{value} in the last hour"),
-                    _ => value,
-                };
                 div()
-                    // The fill goes past the text, which stays in line.
-                    .mx(-size::S4)
-                    .px(size::S4)
-                    .when(chosen, |row| row.bg(color(t.selected)))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -865,7 +879,7 @@ impl MapView {
                     .child(
                         div()
                             .flex_none()
-                            .text_color(color(if chosen { t.text } else { t.text_secondary }))
+                            .text_color(color(t.text_secondary))
                             .child(label),
                     )
                     .child(
@@ -894,7 +908,7 @@ impl MapView {
             let sites = self.sites(&sites, high, t, window, cx);
             sites.h(px(high)).mb(size::S4)
         });
-        let contest = self.contest(system, t, cx);
+        let contest = self.contest(system, t, window, cx);
         let held = tackled::lately(system, &self.state.read(cx).shared, t, cx);
         let held = (!held.is_empty()).then(|| div().flex().flex_col().flex_none().children(held));
         let name = self.state.read(cx).data.systems[system].name.clone();
@@ -914,13 +928,40 @@ impl MapView {
                 let by_key = by_key.then_some(size::POPUP_ROW);
                 view.open_menu(system, From::Card, ev.position(), by_key, window, cx);
             }));
-        let title = title.on_mouse_down(
+        let buttons = div()
+            .flex()
+            .flex_none()
+            // Their focus rings have room.
+            .mr(size::S4)
+            .child(menu)
+            .child(close);
+        let header = self.card_header(system, link, buttons, t, window, cx);
+        let header = header.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |view, ev: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 view.open_menu(system, From::Card, ev.position, None, window, cx);
             }),
         );
+        let summary = match alone {
+            // Without an Intel window there's nowhere to go.
+            true => summary.into_any_element(),
+            false => {
+                let icon = gpui_component::Icon::new(icons::REPORTS).size(size::ICON);
+                let icon = icon.flex_none().text_color(color(t.text_secondary));
+                let tip = "What each source said of this system, in the Intel window";
+                let spoken = format!("{said}, {tip}");
+                let tip = tip.to_string();
+                let show = move |_: &mut Self, _: &mut Context<Self>| {
+                    panel_bridge::request(UiRequest::ShowHistory(Some(id)));
+                };
+                let line = summary.child(icon.ml(size::S4));
+                let line = self.acts("messages", line, Said { tip, spoken }, window, cx, show);
+                line.into_any_element()
+            }
+        };
+        let counts = self.counts(system, t, window, cx);
+        let last = (counts.is_some() || !facts.is_empty()).then(|| rule(t));
         let dragged = self.drag.as_ref().is_some_and(|d| !d.is_click());
         let ((x, y), (right, bottom)) = self.state.read(cx).along(system, area);
         let card = div()
@@ -946,148 +987,20 @@ impl MapView {
             .border_color(color(t.border_popup))
             .text_size(text::DETAIL)
             .text_color(color(t.text))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .child(title.flex_1().min_w_0())
-                    // Their focus rings have room.
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .mr(size::S4)
-                            .child(menu)
-                            .child(close),
-                    ),
-            )
+            .child(header)
             .child(summary)
+            .child(lines)
             .children(contest.map(|c| ruled(c, t)).into_iter().flatten())
             .children(held.map(|held| ruled(held, t)).into_iter().flatten())
             .children(rows.map(|rows| ruled(rows, t)).into_iter().flatten())
             .children(sites.map(|sites| ruled(sites, t)).into_iter().flatten())
-            .child(rule(t))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .px(size::S8)
-                    .children(facts),
-            )
-            .child(self.ways(system, cx));
+            .children(last)
+            .children(counts)
+            .children((!facts.is_empty()).then(|| {
+                let rows = div().flex().flex_col().flex_none();
+                rows.pt(size::S4).px(size::S8).children(facts)
+            }));
         Some(card)
-    }
-
-    /// How many of the ways to go fit in a row: two in a narrow card.
-    fn ways_in_a_row(&self, system: usize, cx: &gpui::App) -> usize {
-        match self.card_wide(system, cx) < size::MAP_CARD {
-            true => 2,
-            false => 3,
-        }
-    }
-
-    /// The lines of Show Messages and New Alert: one, or one each on a
-    /// narrow card, which hasn't room for both.
-    fn intel_lines(&self, system: usize, cx: &gpui::App) -> usize {
-        match self.ways_in_a_row(system, cx) {
-            2 => 2,
-            _ => 1,
-        }
-    }
-
-    /// Where to go from a system, a button each.
-    fn ways_of(&self, system: usize, cx: &gpui::App) -> Vec<Button> {
-        let map = self.state.read(cx);
-        let s = &map.data.systems[system];
-        let go = |f: fn(&mut Map, usize, &mut Context<Map>)| {
-            let state = self.state.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                state.update(cx, |map, cx| f(map, system, cx))
-            }
-        };
-        let mut buttons = Vec::new();
-        if map.tab != Tab::Region(s.region) {
-            buttons.push(
-                Button::new("region", "Region").on_click(go(|map, system, cx| {
-                    let region = map.region_of(system);
-                    map.open(Tab::Region(region), cx);
-                    map.show(system, cx);
-                })),
-            );
-        }
-        if map.chart.kind != map.around(system) {
-            buttons.push(
-                Button::new("nearby", "Nearby").on_click(go(|map, system, cx| {
-                    map.open(Tab::Nearby, cx);
-                    map.set_around(Some(system), cx);
-                })),
-            );
-        }
-        buttons.push(
-            Button::new("range", "Jump Range").on_click(go(|map, system, cx| {
-                map.set_from(Some(system), cx);
-                map.set_mode(Mode::JumpRange, cx);
-            })),
-        );
-        buttons
-    }
-
-    /// Where to go from a system: so many buttons a row, as `heights`
-    /// counts them, and Show Messages and New Alert on a line of their own,
-    /// or a line each.
-    fn ways(&self, system: usize, cx: &gpui::App) -> Div {
-        let map = self.state.read(cx);
-        let s = &map.data.systems[system];
-        let mut rows = Vec::new();
-        let mut row = ButtonRow::new();
-        for (i, button) in self.ways_of(system, cx).into_iter().enumerate() {
-            if i > 0 && i % self.ways_in_a_row(system, cx) == 0 {
-                rows.push(std::mem::replace(&mut row, ButtonRow::new()));
-            }
-            row = row.button(button);
-        }
-        rows.push(row);
-        // Alone in its process, the map has no alerts, nor an Intel window.
-        let alone = map.shared.status.read(cx).one_window;
-        let system_id = s.id;
-        let messages = Button::new("messages", "Show Messages")
-            .icon(icons::REPORTS)
-            .tip("What each source said of this system, in the Intel window")
-            .on_click(move |_, _, _| {
-                panel_bridge::request(UiRequest::ShowHistory(Some(system_id)));
-            });
-        let alerted = map.shared.happened.read(cx).alerted(system).map(|e| e.id);
-        let alert = match alerted {
-            Some(entry) => Button::new("notify", "Edit Alert")
-                .icon(icons::EDIT)
-                .tip("The alert that asked for what's reported here")
-                .on_click(move |_, _, _| {
-                    panel_bridge::request(UiRequest::EditAlertOf(entry));
-                }),
-            None => Button::new("notify", "New Alert")
-                .icon(icons::ALERTS)
-                .tip("Start an alert for hostiles reported in this system")
-                .on_click(move |_, _, _| {
-                    panel_bridge::request(UiRequest::NewAlertFor(system_id));
-                }),
-        };
-        let intel = match self.intel_lines(system, cx) {
-            1 => vec![ButtonRow::new().button(messages).button(alert)],
-            _ => vec![
-                ButtonRow::new().button(messages),
-                ButtonRow::new().button(alert),
-            ],
-        };
-        let intel = intel.into_iter().filter(|_| !alone);
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .pt(size::S4)
-            .px(size::S8)
-            .children(rows)
-            .children(intel)
     }
 
     /// All the sites of a system, a row each that opens to what's known of

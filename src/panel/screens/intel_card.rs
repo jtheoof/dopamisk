@@ -181,12 +181,16 @@ pub fn pilots(count: u32) -> String {
 
 /// "3 hostiles", in red, or that there are only friends.
 pub fn count(crowd: Crowd, t: &Tokens) -> Option<Inked> {
-    let ink = match crowd.hostiles {
+    let said = crowd.said()?;
+    Some(inked(div().flex_none(), ink_of(crowd, t), t).child(said))
+}
+
+/// The colour of how many there are.
+pub fn ink_of(crowd: Crowd, t: &Tokens) -> Rgb {
+    match crowd.hostiles {
         0 => t.friend,
         _ => t.negative,
-    };
-    let said = crowd.said()?;
-    Some(inked(div().flex_none(), ink, t).child(said))
+    }
 }
 
 /// "2 friendly", to the right of the rest.
