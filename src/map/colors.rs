@@ -120,6 +120,11 @@ impl Mode {
         )
     }
 
+    /// Whether it's a count, which can be 0.
+    pub fn is_count(self) -> bool {
+        self.scale().is_some()
+    }
+
     /// How many there are of what it counts, and the colour that has on the
     /// map, if any.
     pub fn counted(self, activity: &Activity) -> Option<(u32, Option<u32>)> {
@@ -355,7 +360,8 @@ impl Painted {
         let all = 0..inputs.data.systems.len();
         if let Some((count, from, colors)) = mode.scale() {
             let activity = inputs.status.activity.as_ref();
-            let there = |i: usize| Some(count(activity?.get(&i)?)).filter(|&n| n > 0);
+            // Once EVE answered, whoever it has nothing of has 0.
+            let there = |i: usize| Some(activity?.get(&i).map_or(0, count));
             let color = |i: usize| step(&from, &colors, there(i)?);
             return Painted {
                 systems: all.clone().map(color).collect(),
@@ -500,7 +506,7 @@ fn note(mode: Mode, inputs: &Inputs, system: usize, all: bool) -> Option<String>
             .get(&system)
             .map_or(0, count);
         // The number is in its circle.
-        return (n > 0 && all).then(|| said_of(mode, n));
+        return all.then(|| said_of(mode, n));
     }
     match mode {
         Mode::Sovereignty => {
@@ -737,15 +743,18 @@ mod tests {
         };
         let said = |system| note(Mode::Jumps, &inputs, system, true);
         let nine = Some("9 jumps through this system in the last hour".into());
-        assert_eq!((said(0), said(1)), (None, nine));
+        let none = Some("0 jumps through this system in the last hour".into());
+        assert_eq!((said(0), said(1)), (none, nine));
         assert!(said(3).unwrap().starts_with("5,000 jumps"));
         // Its circle has the number.
         assert_eq!(note(Mode::Jumps, &inputs, 1, false), None);
         let inside = |system| painted.inside(system);
-        assert_eq!((inside(0), inside(1)), (None, Some(Inside::Count(9))));
+        let counts = [0, 1, 4].map(inside);
+        assert_eq!(counts, [0, 9, 0].map(|n| Some(Inside::Count(n))));
         // Nothing to explain before EVE answered.
         let unknown = paint(Mode::Jumps, &Status::default(), &[]);
         assert!(unknown.legend.is_empty() && unknown.systems.iter().all(Option::is_none));
+        assert_eq!(unknown.inside(0), None, "not 0");
     }
 
     #[test]
@@ -790,7 +799,8 @@ mod tests {
         };
         let said = |system| note(Mode::Kills, &inputs, system, true);
         let one = Some("1 ship destroyed here in the last hour".into());
-        assert_eq!((said(0), said(1)), (None, one));
+        let none = Some("0 ships destroyed here in the last hour".into());
+        assert_eq!((said(0), said(1)), (none, one));
         // They have a filter of their own.
         let nine = Some("9 pods destroyed here in the last hour".into());
         assert_eq!(note(Mode::Pods, &inputs, 0, true), nine);

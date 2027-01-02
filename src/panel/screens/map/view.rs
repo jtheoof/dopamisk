@@ -1492,6 +1492,9 @@ impl MapView {
         let mut entries: Vec<(gpui::Hsla, String)> = said
             .map(|(ink, label)| (color(Rgb(*ink)), label.clone()))
             .collect();
+        if map.mode.is_count() && !entries.is_empty() {
+            entries.insert(0, (color(canvas::quiet_fill(t)), "0".into()));
+        }
         let hollow = map.painted.hollow.legend.as_ref();
         let colors = !entries.is_empty() || hollow.is_some();
         // Without it, what's missing is still said.
