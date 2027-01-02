@@ -368,7 +368,7 @@ A system without any is grey: `#8a8a87` in the client, quieter in ours.
 a disc of about 36 px from afar, and twice that at its closest zoom. Ours grow
 with the zoom too, and from afar the map reads as colours alone:
 
-| Space between two systems | Radius of a system with something in it |
+| Space between two systems | Radius of a system with something in it, or with intel |
 |---|---|
 | up to 60 px | as any other: a tenth of it, 1.5 to 6 px |
 | 60 to 90 px | 6 to 18 px, evenly |
@@ -396,8 +396,9 @@ with the zoom too, and from afar the map reads as colours alone:
   many end before the next system's rings at 200 px. It comes last: where
   something is in the way it stays out, and no name moves for it.
 - **A system without any stays small**, 12 px at most, which makes the others
-  stand out.
-  Security Status and Jump Range have nothing in the circle, and no big ones.
+  stand out. Not one with intel: it grows as they do, empty, so that hostiles
+  aren't lost among the numbers. In Security Status and Jump Range, which have
+  nothing in the circle, those are the only big ones.
 - **Pointed at**, from afar too, a system says in `text` what it is: "75 ships
   destroyed in the last hour", "Sovereignty: Sample Coalition". On the card
   the row of what's counted is on `selected`, "75 in the last hour", and the

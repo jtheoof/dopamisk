@@ -1561,12 +1561,12 @@ pub(super) fn touches(a: XY, b: XY, w: &Bounds<Pixels>) -> bool {
     a.0.max(b.0) >= left && a.0.min(b.0) <= right && a.1.max(b.1) >= top && a.1.min(b.1) <= bottom
 }
 
-/// A system's radius at this zoom, with nothing in its circle.
+/// A system's radius at this zoom, with nothing in its circle nor reported.
 pub fn radius(gap: f32) -> f32 {
     (gap * RADIUS).clamp(RADII.0, RADII.1)
 }
 
-/// The same with something in it.
+/// The same with either.
 fn radius_filled(gap: f32) -> f32 {
     let more = (gap - GROWS).max(0.0) * GROWTH;
     let on = ((gap - GROWS_ON) / (MAX_GAP - GROWS_ON)).clamp(0.0, 1.0);
@@ -1662,12 +1662,13 @@ fn number_size(r: f32) -> Pixels {
     size.map_or(text::COUNT, |(_, size)| *size)
 }
 
-/// The radius of a system.
-pub fn radius_of(painted: &Painted, system: usize, gap: f32) -> f32 {
+/// The radius of a system. One with intel is as big as if it had something in
+/// its circle, or it would be lost among those.
+pub fn radius_of(painted: &Painted, intel: &Layer, system: usize, gap: f32) -> f32 {
     match painted.inside(system) {
         Some(inside) if inside.is_timer() => radius_filled(gap).max(TIMER),
-        Some(_) => radius_filled(gap),
-        None => radius(gap),
+        None if !intel.contains_key(&system) => radius(gap),
+        _ => radius_filled(gap),
     }
 }
 
@@ -1881,7 +1882,7 @@ impl Scene {
 
     /// The radius of a system.
     pub(super) fn radius_of(&self, system: usize, gap: f32) -> f32 {
-        radius_of(&self.painted, system, gap)
+        radius_of(&self.painted, &self.intel, system, gap)
     }
 
     /// That of a node, and what goes in its circle.
@@ -2104,7 +2105,8 @@ impl Scene {
         let chart = &*self.chart;
         let t = &self.tokens;
         let gap = camera.gap(chart);
-        // Of a system with nothing in its circle; the others are bigger.
+        // Of a system with nothing in its circle nor reported; the others are
+        // bigger.
         let r = radius(gap);
         let size = |node: usize| self.radius_of(chart.nodes[node].system, gap);
         let place = |at: XY| {
@@ -3714,6 +3716,19 @@ mod tests {
             assert!(side <= logo && logo <= side * 1.6, "{gap}: {side}, {logo}");
         }
         assert!(!shows_inside(GROWS) && shows_inside(NOTES));
+    }
+
+    #[test]
+    fn a_reported_system_is_as_big_as_one_with_a_number() {
+        let (data, types) = (crate::eve_data::universe(), crate::eve_data::types());
+        let reported = Intel::new(&[], data, types, &Default::default());
+        let (painted, intel) = (Painted::default(), Layer::from([(3, reported)]));
+        let of = |system, gap| radius_of(&painted, &intel, system, gap);
+        for gap in [90.0, MAX_GAP] {
+            assert_eq!([of(3, gap), of(4, gap)], [radius_filled(gap), RADII.1]);
+        }
+        // From afar all are the same.
+        assert_eq!(of(3, GROWS), of(4, GROWS));
     }
 
     #[test]
