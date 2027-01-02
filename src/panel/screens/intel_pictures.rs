@@ -195,7 +195,7 @@ fn unmarked(
         .items_center()
         .gap(size::S4)
         .children(class_of(ship).map(|class| symbol(class, ink)))
-        .children(pictures.map(|p| p.picture(Picture::Item(ship), icons::SHIP)))
+        .children(pictures.map(|p| p.picture(Picture::Item(ship), icons::ship())))
 }
 
 /// What the pictures are drawn from.

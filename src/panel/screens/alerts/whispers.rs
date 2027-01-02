@@ -374,7 +374,7 @@ fn who(hold: &HoldSays, named: bool, pictures: &Pictures, t: &Tokens, cx: &gpui:
         let there = pictures.there(Picture::Item(ship.id), cx);
         let seen = pictures.wanted.then(|| {
             let ink = color(t.text_secondary);
-            picture(there, size::POPUP_PICTURE, icons::SHIP, ink)
+            picture(there, size::POPUP_PICTURE, icons::ship(), ink)
         });
         div()
             .flex()

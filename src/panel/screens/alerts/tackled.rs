@@ -204,7 +204,7 @@ fn names(card: &Warning, shared: &Shared, t: &Tokens, window: &Window, cx: &App)
             _ => None,
         };
         let ink = color(t.text_secondary);
-        Some(picture(seen, size::POPUP_PICTURE, icons::SHIP, ink))
+        Some(picture(seen, size::POPUP_PICTURE, icons::ship(), ink))
     };
     let name = |what: &'static str, name: &str| {
         let id = SharedString::from(format!("{what}-{}", held.pilot()));

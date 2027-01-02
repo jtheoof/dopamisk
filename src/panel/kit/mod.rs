@@ -151,7 +151,6 @@ pub mod icons {
     /// What intel is about, next to its name.
     pub const SYSTEM: IconName = IconName::Orbit;
     pub const PILOT: IconName = IconName::User;
-    pub const SHIP: IconName = IconName::Rocket;
     /// An NPC, as what's killed.
     pub const NPC: IconName = IconName::Bot;
     pub const MINING: IconName = IconName::Pickaxe;
@@ -358,7 +357,6 @@ pub mod assets {
             SlidersHorizontal,
             Settings,
             Orbit,
-            Rocket,
             Bot,
             Pickaxe,
             Flag,
